@@ -1,5 +1,6 @@
 /** @jsxImportSource .. */
 
+import { Suspense, use } from "@disact/engine";
 import { describe, expect, test } from "vitest";
 import { useEmbedState } from "../hooks/useEmbedState";
 import { testAppHook } from "./testAppHook";
@@ -46,5 +47,29 @@ describe("testAppHook", () => {
 
     await rerender();
     expect(result.current).toBeGreaterThan(countAfterInit);
+  });
+
+  test("wrapper でフック要素を包める", async () => {
+    let wrapperCallCount = 0;
+
+    const { result } = await testAppHook(() => 42, {
+      wrapper: ({ children }) => {
+        wrapperCallCount++;
+        return children;
+      },
+    });
+
+    expect(result.current).toBe(42);
+    expect(wrapperCallCount).toBeGreaterThanOrEqual(1);
+  });
+
+  test("Suspense の wrapper でサスペンドするフックをテストできる", async () => {
+    const promise = Promise.resolve("loaded");
+
+    const { result } = await testAppHook(() => use(promise), {
+      wrapper: ({ children }) => Suspense({ fallback: null, children }),
+    });
+
+    expect(result.current).toBe("loaded");
   });
 });

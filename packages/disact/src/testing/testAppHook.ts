@@ -1,4 +1,4 @@
-import type { DisactElement } from "@disact/engine";
+import type { DisactElement, DisactNode } from "@disact/engine";
 import type {
   APIInteraction,
   APIMessageComponentButtonInteraction,
@@ -14,6 +14,25 @@ import { createMockSession } from "./mockSession";
 export type TestAppHookOptions = {
   /** 初期インタラクション（useCurrentInteraction を初回から呼びたい場合に指定） */
   initialInteraction?: APIInteraction;
+
+  /**
+   * フック要素を包むラッパーコンポーネント（react-testing-library の wrapper に相当）。
+   * Promise を throw するフック（useStoreState など）は必ず Suspense で包むこと。
+   * ラッパーなしで Promise が throw されるとストリームがエラーになり、
+   * testAppHook が解決しなくなる。
+   *
+   * フックがサスペンド中（fallback 表示中）は `result.current` が undefined に
+   * なるため、必要に応じて `waitFor` と組み合わせること。
+   *
+   * @example
+   * ```typescript
+   * import { Suspense } from "@disact/engine";
+   * const { result } = await testAppHook(() => useStoreState(store), {
+   *   wrapper: ({ children }) => Suspense({ fallback: null, children }),
+   * });
+   * ```
+   */
+  wrapper?: (props: { children: DisactElement }) => DisactNode;
 };
 
 /**
@@ -134,11 +153,21 @@ export const testAppHook = async <R>(
   };
 
   // DisactElement としてラッパーコンポーネントを作成
-  const element: DisactElement = {
+  const hookElement: DisactElement = {
     type: "function",
     fc: HookWrapper,
     props: {},
   };
+
+  // wrapper オプションが指定された場合はフック要素を包む
+  const wrapper = options?.wrapper;
+  const element: DisactElement = wrapper
+    ? {
+        type: "function",
+        fc: () => wrapper({ children: hookElement }),
+        props: {},
+      }
+    : hookElement;
 
   // 初回レンダリングを開始し、stableになるまで待機
   const instance = await app.connect<APIInteraction>(session, element);

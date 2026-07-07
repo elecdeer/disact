@@ -79,15 +79,21 @@ Session.commit()
    - `useInteraction(callback)`: Register a callback for when interactions complete
    - `useRerender()`: Get a function to trigger re-renders
    - `useEmbedState<T, R>(initial, reducers)`: Embed state into component `customId` fields
+   - `useStoreState<T>(store)`: Read/write a persistent external store (`packages/disact/src/store/`); suspends on first load, so a `<Suspense>` ancestor is required
    - State survives across interactions by encoding into `customId` format: `"disact:<action>:<instanceId>:<serializedState>"`
 
-4. **DisactApp** (`packages/disact/src/app/`):
+4. **Store System** (`packages/disact/src/store/`):
+   - `StoreAdapter`: keyed backend abstraction (`get/set/delete` over serialized strings) — wrap Cloudflare KV / Durable Object storage / DB behind it; `createMemoryStoreAdapter()` is built in for dev/tests
+   - `createStore({ adapter, key, defaultValue, serialize?, deserialize? })`: typed store (JSON serialization by default)
+   - Store identity is by object reference — create stores at module scope or request-handler scope, never inside components
+
+5. **DisactApp** (`packages/disact/src/app/`):
    - Entry point for lifecycle management
    - `Session` interface: `{ commit, getCurrent, getInteraction }`
    - Lifecycle callbacks: `preRender`, `postRender`, `postRenderCycle`
    - Diff detection (`app/diff.ts`) skips `commit()` when output hasn't changed
 
-5. **Discord Components** (`packages/disact/src/components/core/`):
+6. **Discord Components** (`packages/disact/src/components/core/`):
    - Each component has: `ComponentName.tsx` + `componentNameSchema.ts` (Zod validation) + `.test.ts`
    - Available: ActionRow, Button, ChannelSelect, Components, Container, File, MediaGallery, MentionableSelect, RoleSelect, Section, Separator, StringSelect, TextDisplay, Thumbnail, UserSelect
 
@@ -120,7 +126,7 @@ type RenderedElement =
 - Context is a global variable; components running in parallel cannot share context
 - `runInContext(context, fn)` — wraps execution; cannot be nested
 - `getCurrentContext<T>()` — called inside components/hooks to access the current context
-- Special context fields: `__requestRerender`, `__interactionCallbacks`, `__embedStateComputedStates`
+- Special context fields: `__requestRerender`, `__interactionCallbacks`, `__embedStateComputedStates`, `__storeValues`, `__storeLoadPromises`
 
 ### Testing Patterns
 

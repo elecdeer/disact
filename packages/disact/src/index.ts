@@ -56,3 +56,10 @@ export type { InteractionCallback, InteractionCallbacksContext } from "./hooks";
 export { useRerender } from "./hooks/useRerender";
 export { useEmbedState } from "./hooks";
 export type { Reducers, Actions, UseEmbedStateOptions } from "./hooks";
+export { useStoreState } from "./hooks";
+export type { SetStoreState } from "./hooks";
+
+// Store
+export { createStore, createMemoryStoreAdapter } from "./store";
+export type { DisactStore, CreateStoreOptions, StoreAdapter, StoreContext } from "./store";
+export type { Serializer } from "./state/serializer";

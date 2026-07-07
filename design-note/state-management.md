@@ -259,418 +259,190 @@ const [user, dispatch] = useReducer(
    - ただし、重要な認証情報や権限情報はcustomIdに含めない
    - 権限チェックはサーバー側で必ず実施
 
-## 案B: 外部ストレージベースの状態管理
+## 案B: 外部ストレージベースの状態管理（実装済み）
 
 ### 基本コンセプト
 
-永続化が必要な状態や、customIdに収まらない複雑な状態を外部ストレージ（Workers KV、DB、Node.jsのメモリなど）で管理します。
+永続化が必要な状態や、customIdに収まらない複雑な状態を外部ストレージ（Cloudflare KV / Durable Object storage、DB、Node.jsのメモリなど）で管理します。
 
-各`externalStore`は独立して値を管理し、`get`と`set`メソッドを実装します。一元的なストアを介さず、直接ストアにアクセスします。
+2層構造の抽象を提供します：
 
-### createExternalStore
+- **`StoreAdapter`**: バックエンド抽象。Durable Object storage 風のキー付き get/set/delete インターフェース。シリアライズ済み文字列のみを扱う
+- **`createStore`**: 型付きストア定義。アダプター・キー・デフォルト値・シリアライザーを束ねる
 
-#### インターフェース
+実装は `packages/disact/src/store/` と `packages/disact/src/hooks/useStoreState.ts` にあります。
+
+### StoreAdapter
 
 ```typescript
-interface ExternalStore<T> {
-  // 値を取得
-  get(): Promise<T>;
+type StoreAdapter = {
+  /** キーに対応する値を取得。存在しない場合は null または undefined を返す */
+  get: (key: string) => Promise<string | null | undefined>;
+  /** キーに値を保存 */
+  set: (key: string, value: string) => Promise<void>;
+  /** キーを削除 */
+  delete: (key: string) => Promise<void>;
+};
 
-  // 値を設定
-  set(value: T): Promise<void>;
+/** 開発・テスト用のインメモリアダプター */
+function createMemoryStoreAdapter(
+  initialEntries?: Iterable<readonly [string, string]>,
+): StoreAdapter;
+```
 
-  // デフォルト値
+アダプターはシリアライズ済み文字列のみを扱うため、任意のKV系バックエンドを薄くラップできます。
+
+### createStore
+
+```typescript
+type CreateStoreOptions<T> = {
+  adapter: StoreAdapter;
+  /** アダプター上のキー。ユーザーID・メッセージIDなどを含めてスコープを表現する */
+  key: string;
+  /** アダプターが null/undefined を返した場合に使われる値 */
   defaultValue: T;
-}
+  /** カスタムシリアライザー（両方指定した場合のみ有効。デフォルトは JSON） */
+  serialize?: (value: T) => string;
+  deserialize?: (str: string) => T;
+};
 
-interface ExternalStoreOptions<T> {
-  // 値を取得する関数
-  get: () => Promise<T | undefined>;
-
-  // 値を設定する関数
+type DisactStore<T> = {
+  readonly key: string;
+  readonly defaultValue: T;
+  get: () => Promise<T>;
   set: (value: T) => Promise<void>;
+};
 
-  // デフォルト値
-  defaultValue: T;
-}
-
-function createExternalStore<T>(options: ExternalStoreOptions<T>): ExternalStore<T>;
+function createStore<T>(options: CreateStoreOptions<T>): DisactStore<T>;
 ```
 
-#### 実装例
+**重要**: `useStoreState` はストアの「オブジェクト参照」をキャッシュのキーにします。コンポーネント内（レンダリング中）で `createStore` を呼ぶと毎レンダリングで別ストアと見なされ、無限サスペンドループになります。モジュールスコープ、またはリクエストハンドラースコープ（interaction 由来のキーを組み込む場合）で作成してください。
+
+### useStoreState
 
 ```typescript
-function createExternalStore<T>(options: ExternalStoreOptions<T>): ExternalStore<T> {
-  return {
-    defaultValue: options.defaultValue,
+type SetStoreState<T> = (value: T | ((prev: T) => T)) => Promise<void>;
 
-    async get(): Promise<T> {
-      const value = await options.get();
-      return value ?? this.defaultValue;
-    },
-
-    async set(value: T): Promise<void> {
-      await options.set(value);
-    },
-  };
-}
+function useStoreState<T>(store: DisactStore<T>): [T, SetStoreState<T>];
 ```
 
-### useExternalStore
+#### 非同期ロード（Suspense統合）
 
-#### インターフェース
+値がまだロードされていない場合、フックはロード Promise を throw します。**`<Suspense>` の祖先が必須**です。Suspense がない場合はレンダリングストリームがエラーになり、`connect()` / `handleInteraction()` が解決しなくなります。
 
-```typescript
-type SetExternalStore<T> = (value: T | ((prev: T) => T)) => Promise<void>;
+- ロードがエンジンの idleTimeout（100ms）以内に完了する場合、fallback は Discord にコミットされず、本来の内容だけがコミットされる
+- ロードが 100ms を超える場合、いったん fallback がコミットされ、完了後に本来の内容が再コミットされる
+- ロード失敗（reject）はエラーとして再 throw されるため、`<ErrorBoundary>` で捕捉する（`<ErrorBoundary>` の内側に `<Suspense>` を置く構成を推奨）
 
-function useExternalStore<T>(store: ExternalStore<T>): [T, SetExternalStore<T>];
-```
+#### キャッシュと setter のセマンティクス
 
-### InteractionContext
-
-onClickハンドラーで使用できるコンテキスト：
-
-```typescript
-interface InteractionContext {
-  // 現在のInteraction
-  interaction: ComponentInteraction;
-
-  // 明示的に再レンダリング（状態変更がない場合に使用）
-  update(): Promise<void>;
-
-  // 新しいメッセージで返信
-  reply(content: string, ephemeral?: boolean): Promise<void>;
-
-  // 応答を遅延（長時間処理の場合）
-  defer(options?: { ephemeral?: boolean }): Promise<void>;
-
-  // Follow-up message送信
-  followUp(content: string, ephemeral?: boolean): Promise<void>;
-}
-```
+- 値は `connect()` 単位（アプリインスタンス単位）でコンテキスト（`__storeValues`）にキャッシュされる。ロードはストアごとに1回だけ実行される（`__storeLoadPromises` で重複防止）
+- 同一ストアを複数コンポーネントで使うと同じ値を共有し、setter はすべての使用箇所を更新する
+- setter は**楽観的更新**: キャッシュを即時更新して再レンダリングを要求した後、アダプターへの書き込みを await する。書き込み失敗時は reject が呼び出し元へ伝播し、キャッシュは楽観値のまま残る（ロールバックは行わない）
+- functional update（`setCount((prev) => prev + 1)`）は呼び出し時点の最新キャッシュ値を参照する
+- setter はレンダリング中に呼ばない（`useInteraction` コールバックなどから呼ぶ）
 
 #### 使用例
 
-```typescript
-// ExternalStore定義（コンポーネント外部）
-const userNameStore = createExternalStore({
-  get: async () => {
-    const value = await kv.get("userName");
-    return value;
-  },
-  set: async (value: string) => {
-    await kv.put("userName", value);
-  },
-  defaultValue: "Guest",
-});
+```tsx
+// ストア定義（コンポーネント外部 or リクエストハンドラースコープ）
+const adapter = createMemoryStoreAdapter();
+const createUserCounterStore = (userId: string) =>
+  createStore({ adapter, key: `counter:user:${userId}`, defaultValue: 0 });
 
-const isPremiumStore = createExternalStore({
-  get: async () => {
-    const value = await kv.get("isPremium");
-    return value;
-  },
-  set: async (value: boolean) => {
-    await kv.put("isPremium", value);
-  },
-  defaultValue: false,
-});
+const Counter = ({ store }: { store: DisactStore<number> }) => {
+  const [count, setCount] = useStoreState(store);
 
-function Profile() {
-  const [userName, setUserName] = useExternalStore(userNameStore);
-  const [isPremium, setIsPremium] = useExternalStore(isPremiumStore);
+  useInteraction<APIMessageComponentInteraction>(async (interaction) => {
+    if (interaction.data.custom_id === "increment") {
+      await setCount((prev) => prev + 1);
+    }
+  });
 
   return (
     <>
-      <p>Name: {userName}</p>
-      {isPremium && <p>⭐ Premium Member</p>}
-
-      <button
-        customId="update-name"
-        onClick={async (ctx) => {
-          await setUserName("Jane");
-          // setterにより自動的に再レンダリングされる
-        }}
-      >
-        Update Name
-      </button>
-
-      <button
-        customId="upgrade"
-        onClick={async (ctx) => {
-          await setIsPremium(true);
-          // setterにより自動的に再レンダリングされる
-        }}
-      >
-        Upgrade to Premium
-      </button>
+      <TextDisplay>Count: {`${count}`}</TextDisplay>
+      <ActionRow>
+        <Button customId="increment" style="primary">
+          +1
+        </Button>
+      </ActionRow>
     </>
   );
-}
+};
+
+// 使用側は Suspense（+ ErrorBoundary）で包む
+const App = ({ store }: { store: DisactStore<number> }) => (
+  <ErrorBoundary fallback={(error) => <TextDisplay>Error: {error.message}</TextDisplay>}>
+    <Suspense fallback={<TextDisplay>Loading...</TextDisplay>}>
+      <Counter store={store} />
+    </Suspense>
+  </ErrorBoundary>
+);
 ```
 
-### 非同期読み込みとSuspense
+### アダプターの実装例
 
-#### 解決策A: 事前ロード（推奨）
-
-```typescript
-// connect時に必要なstoreを事前ロード
-await Promise.all([userNameStore.get(), isPremiumStore.get()]);
-
-// useExternalStoreはロード済みの値を同期的に取得
-function useExternalStore<T>(store: ExternalStore<T>): [T, SetExternalStore<T>] {
-  const context = getCurrentContext();
-
-  // contextからロード済みの値を取得
-  const value = context.externalStoreValues.get(store) ?? store.defaultValue;
-
-  const setter = async (newValue: T | ((prev: T) => T)) => {
-    const actualValue =
-      typeof newValue === "function" ? (newValue as (prev: T) => T)(value) : newValue;
-
-    // contextに保存
-    context.externalStoreValues.set(store, actualValue);
-
-    // 再レンダリングをマーク
-    context._markForUpdate(store);
-  };
-
-  return [value, setter];
-}
-```
-
-#### 解決策B: Suspense統合（将来の拡張）
+#### Cloudflare Workers KV
 
 ```typescript
-function useExternalStore<T>(store: ExternalStore<T>): [T, SetExternalStore<T>] {
-  const context = getCurrentContext();
-
-  // 値がまだロードされていない場合、Promiseをthrow
-  if (!context.externalStoreValues.has(store)) {
-    throw store.get().then(value => {
-      context.externalStoreValues.set(store, value);
-    });
-  }
-
-  const value = context.externalStoreValues.get(store);
-  // ... setter実装
-  return [value, setter];
-}
+const createKVStoreAdapter = (kv: KVNamespace): StoreAdapter => ({
+  get: (key) => kv.get(key), // string | null
+  set: async (key, value) => {
+    await kv.put(key, value);
+  },
+  delete: async (key) => {
+    await kv.delete(key);
+  },
+});
 
 // 使用例
-<Suspense fallback={<p>Loading...</p>}>
-  <Profile /> {/* useExternalStoreがSuspenseをトリガー */}
-</Suspense>
+const adapter = createKVStoreAdapter(env.KV);
+const userNameStore = createStore({ adapter, key: "user:name", defaultValue: "Guest" });
 ```
 
-### 状態の永続化と再レンダリング
-
-#### 自動再レンダリング
-
-setterを呼ぶと、自動的に再レンダリングがトリガーされます：
+#### Cloudflare Durable Object storage
 
 ```typescript
-onClick={async (ctx) => {
-  await setUserName("Jane");
-  // 自動的に再レンダリング & Discord APIで更新
-}}
-```
-
-#### バッチング（複数の状態更新）
-
-複数のsetterを呼ぶ場合、自動的にバッチングされます：
-
-```typescript
-onClick={async (ctx) => {
-  await setUserName("Jane");
-  await setAge(30);
-  await setCity("Tokyo");
-  // ハンドラー終了後に1回だけ再レンダリング & 1回のDiscord API呼び出し
-}}
-```
-
-**実装案1: ハンドラー終了時にバッチング（推奨）**
-
-- ハンドラー内のすべてのsetter呼び出しを収集
-- ハンドラー終了後に一括で永続化 + 1回だけ再レンダリング
-- シンプルで効率的
-
-**実装案2: マイクロタスクでバッチング**
-
-- Reactのような自動バッチング
-- より複雑だが、柔軟
-
-#### 明示的な再レンダリング（ctx.update）
-
-状態変更なしに再レンダリングしたい場合：
-
-```typescript
-onClick={async (ctx) => {
-  // 外部データを取得
-  await refreshExternalData();
-
-  // 明示的に再レンダリング
-  await ctx.update();
-}}
-```
-
-または、同期的な処理の途中で即座に反映したい場合：
-
-```typescript
-onClick={async (ctx) => {
-  await setStatus("processing");
-  // ↑ この時点でUIを更新
-
-  await longRunningTask();
-
-  await setStatus("done");
-  // ↑ この時点でUIを更新
-}}
-```
-
-**Note**: 通常はバッチングに任せ、`ctx.update()`は特別な場合のみ使用
-
-#### バッチング実装の詳細
-
-```typescript
-// ハンドラー実行フロー
-async function handleInteraction(session, interaction, element) {
-  const pendingStores = new Set<ExternalStore<any>>(); // 更新があったstore
-  let needsRerender = false;
-
-  // setterがこのフラグをセット
-  const markForUpdate = (store: ExternalStore<any>) => {
-    pendingStores.add(store);
-    needsRerender = true;
-  };
-
-  // InteractionContextを作成
-  const ctx = {
-    update: async () => {
-      needsRerender = true;
-      await performRerender();
-    },
-    _markForUpdate: markForUpdate,
-    // ...
-  };
-
-  // onClickハンドラーを実行
-  const handler = getHandler(interaction.data.custom_id);
-  await handler(ctx);
-
-  // ハンドラー終了後、更新があれば再レンダリング
-  if (needsRerender) {
-    await performRerender();
-  }
-
-  async function performRerender() {
-    // 変更されたstoreをストレージに永続化
-    for (const store of pendingStores) {
-      const value = context.externalStoreValues.get(store);
-      await store.set(value);
-    }
-    pendingStores.clear();
-
-    // 再レンダリング & Discord APIで更新
-    const result = render(element);
-    await updateMessage(session, result);
-
-    needsRerender = false;
-  }
-}
-```
-
-### ストレージの実装例
-
-各`externalStore`は独立してストレージにアクセスします。
-
-#### Cloudflare KV
-
-```typescript
-// Cloudflare KV向けのexternalStore
-const userNameStore = createExternalStore({
-  get: async () => {
-    const value = await env.KV.get("user:name", "json");
-    return value;
+const createDOStoreAdapter = (storage: DurableObjectStorage): StoreAdapter => ({
+  get: (key) => storage.get<string>(key), // string | undefined
+  set: (key, value) => storage.put(key, value),
+  delete: async (key) => {
+    await storage.delete(key);
   },
-  set: async (value: string) => {
-    await env.KV.put("user:name", JSON.stringify(value));
-  },
-  defaultValue: "Guest",
-});
-
-const isPremiumStore = createExternalStore({
-  get: async () => {
-    const value = await env.KV.get("user:premium", "json");
-    return value;
-  },
-  set: async (value: boolean) => {
-    await env.KV.put("user:premium", JSON.stringify(value));
-  },
-  defaultValue: false,
-});
-```
-
-#### インメモリ（Node.js）
-
-```typescript
-// インメモリストレージ
-const memoryStore = new Map<string, any>();
-
-const userNameStore = createExternalStore({
-  get: async () => {
-    return memoryStore.get("user:name");
-  },
-  set: async (value: string) => {
-    memoryStore.set("user:name", value);
-  },
-  defaultValue: "Guest",
 });
 ```
 
 #### データベース（例: Prisma）
 
 ```typescript
-const userNameStore = createExternalStore({
-  get: async () => {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true },
-    });
-    return user?.name;
+const createPrismaKVAdapter = (prisma: PrismaClient): StoreAdapter => ({
+  get: async (key) => {
+    const row = await prisma.kvEntry.findUnique({ where: { key } });
+    return row?.value;
   },
-  set: async (value: string) => {
-    await prisma.user.update({
-      where: { id: userId },
-      data: { name: value },
+  set: async (key, value) => {
+    await prisma.kvEntry.upsert({
+      where: { key },
+      create: { key, value },
+      update: { value },
     });
   },
-  defaultValue: "Guest",
+  delete: async (key) => {
+    await prisma.kvEntry.deleteMany({ where: { key } });
+  },
 });
 ```
 
-#### ヘルパー関数（オプション）
+### 将来の拡張（未実装）
 
-繰り返しを避けるためのヘルパー関数：
-
-```typescript
-// KV向けヘルパー
-function createKVStore<T>(kv: KVNamespace, key: string, defaultValue: T) {
-  return createExternalStore({
-    get: async () => {
-      const value = await kv.get(key, "json");
-      return value as T | undefined;
-    },
-    set: async (value: T) => {
-      await kv.put(key, JSON.stringify(value));
-    },
-    defaultValue,
-  });
-}
-
-// 使用例
-const userNameStore = createKVStore(env.KV, "user:name", "Guest");
-const isPremiumStore = createKVStore(env.KV, "user:premium", false);
-```
+- **事前ロードAPI**: `connect` 前にストアを明示的にロードして Suspense なしで使えるようにする
+- **書き込みバッチング**: 複数の setter 呼び出しを1回の永続化にまとめる（現在はエンジンの再レンダリングバッチングのみ）
+- **複数ストアの並列プリロード**: 現在は同一コンポーネント内の複数ストアは直列ロード（waterfall）
+- **`refresh()` / `delete()`**: キャッシュの明示的な再読込・削除
+- **ロード失敗の再試行**: 現在はアプリインスタンス内で失敗が確定する
+- **ランタイムガード**: コンポーネント内での `createStore` 誤用検出
+- **InteractionContext / onClick ハンドラー**: 旧設計案にあった `ctx.update()` / `ctx.reply()` などのAPI（app-interface.md 参照）
 
 ## セキュリティ
 
@@ -712,65 +484,61 @@ Discord Interactionには署名検証が含まれています：
 
 案Aと案Bを組み合わせて使用できます：
 
-```typescript
-// ExternalStore定義（コンポーネント外部）
-const userNameStore = createExternalStore({
-  get: async () => await kv.get("user:name"),
-  set: async (value: string) => await kv.put("user:name", value),
-  defaultValue: "Guest",
-});
-
-const isPremiumStore = createExternalStore({
-  get: async () => await kv.get("user:premium"),
-  set: async (value: boolean) => await kv.put("user:premium", value),
-  defaultValue: false,
-});
+```tsx
+// ストア定義（コンポーネント外部）
+const adapter = createKVStoreAdapter(env.KV);
+const userNameStore = createStore({ adapter, key: "user:name", defaultValue: "Guest" });
+const isPremiumStore = createStore({ adapter, key: "user:premium", defaultValue: false });
 
 function Dashboard() {
-  // 案B: 重要な状態を外部ストレージで管理
-  const [userName] = useExternalStore(userNameStore);
-  const [isPremium, setIsPremium] = useExternalStore(isPremiumStore);
+  // 案B: 永続化が必要な状態を外部ストレージで管理
+  const [userName] = useStoreState(userNameStore);
+  const [isPremium, setIsPremium] = useStoreState(isPremiumStore);
 
   // 案A: 軽量な状態をcustomIdで管理
-  const [page, setPage] = useState("page", 0);
-  const [sortBy, setSortBy] = useState("sort", "name");
+  const [page, pageActions] = useEmbedState(0, {
+    prev: (curr) => curr - 1,
+    next: (curr) => curr + 1,
+  });
+
+  // 案B: 永続化が必要な操作
+  useInteraction<APIMessageComponentInteraction>(async (interaction) => {
+    if (interaction.data.custom_id === "upgrade") {
+      await setIsPremium(true);
+    }
+  });
 
   return (
     <>
-      <p>Hello {userName}!</p>
-      {isPremium && <p>⭐ Premium Member</p>}
+      <TextDisplay>Hello {userName}!</TextDisplay>
+      {isPremium && <TextDisplay>⭐ Premium Member</TextDisplay>}
 
-      <p>Page {page} | Sort by: {sortBy}</p>
+      <TextDisplay>Page {`${page}`}</TextDisplay>
 
       {/* 案A: ページネーション */}
-      <actionRow>
-        <button customId={setPage(page - 1)} disabled={page === 0}>
+      <ActionRow>
+        <Button customId={pageActions.prev()} style="secondary" disabled={page === 0}>
           Previous
-        </button>
-        <button customId={setPage(page + 1)}>
+        </Button>
+        <Button customId={pageActions.next()} style="secondary">
           Next
-        </button>
-      </actionRow>
-
-      {/* 案A: ソート切り替え */}
-      <actionRow>
-        <button customId={setSortBy("name")}>Sort by Name</button>
-        <button customId={setSortBy("date")}>Sort by Date</button>
-      </actionRow>
+        </Button>
+      </ActionRow>
 
       {/* 案B: 永続化が必要な操作 */}
-      <button
-        customId="upgrade"
-        onClick={async (ctx) => {
-          await setIsPremium(true);
-          // setterにより自動的に再レンダリング
-        }}
-      >
-        Upgrade to Premium
-      </button>
+      <ActionRow>
+        <Button customId="upgrade" style="primary">
+          Upgrade to Premium
+        </Button>
+      </ActionRow>
     </>
   );
 }
+
+// 使用側は Suspense で包む
+<Suspense fallback={<TextDisplay>Loading...</TextDisplay>}>
+  <Dashboard />
+</Suspense>;
 ```
 
 ## ベストプラクティス
@@ -816,31 +584,31 @@ function SimplePagination() {
 // onClickハンドラー不要
 ```
 
-#### パターン2: onClick + 外部ストレージ
+#### パターン2: useInteraction + 外部ストレージ
 
-```typescript
-// ExternalStore定義
-const nameStore = createExternalStore({
-  get: async () => await kv.get("user:name"),
-  set: async (value: string) => await kv.put("user:name", value),
-  defaultValue: "Guest",
-});
+```tsx
+// ストア定義
+const adapter = createKVStoreAdapter(env.KV);
+const nameStore = createStore({ adapter, key: "user:name", defaultValue: "Guest" });
 
 function ProfileEditor() {
-  const [name, setName] = useExternalStore(nameStore);
+  const [name, setName] = useStoreState(nameStore);
+
+  useInteraction<APIMessageComponentInteraction>(async (interaction) => {
+    if (interaction.data.custom_id === "edit-name") {
+      await setName("Jane");
+      // setter により自動的に再レンダリング
+    }
+  });
 
   return (
     <>
-      <p>Name: {name}</p>
-      <button
-        customId="edit-name"
-        onClick={async (ctx) => {
-          await setName("Jane");
-          // 自動的に再レンダリング
-        }}
-      >
-        Edit
-      </button>
+      <TextDisplay>Name: {name}</TextDisplay>
+      <ActionRow>
+        <Button customId="edit-name" style="primary">
+          Edit
+        </Button>
+      </ActionRow>
     </>
   );
 }
@@ -848,39 +616,49 @@ function ProfileEditor() {
 
 #### パターン3: ハイブリッド（柔軟性が高い）
 
-```typescript
-// ExternalStore定義
-const userDataStore = createExternalStore({
-  get: async () => await kv.get("user:data"),
-  set: async (value: UserData) => await kv.put("user:data", value),
+```tsx
+// ストア定義
+const userDataStore = createStore({
+  adapter,
+  key: "user:data",
   defaultValue: { saved: false },
 });
 
 function AdvancedUI() {
   // UI状態はcustomId
-  const [tab, setTab] = useState("tab", 0);
+  const [tab, tabActions] = useEmbedState(0, {
+    tab0: () => 0,
+    tab1: () => 1,
+  });
 
   // ユーザーデータは外部ストレージ
-  const [userData, setUserData] = useExternalStore(userDataStore);
+  const [userData, setUserData] = useStoreState(userDataStore);
+
+  useInteraction<APIMessageComponentInteraction>(async (interaction) => {
+    if (interaction.data.custom_id === "save") {
+      await setUserData({ ...userData, saved: true });
+    }
+  });
 
   return (
     <>
-      <actionRow>
-        <button customId={setTab(0)}>Tab 1</button>
-        <button customId={setTab(1)}>Tab 2</button>
-      </actionRow>
+      <ActionRow>
+        <Button customId={tabActions.tab0()} style="secondary">
+          Tab 1
+        </Button>
+        <Button customId={tabActions.tab1()} style="secondary">
+          Tab 2
+        </Button>
+      </ActionRow>
 
       {tab === 0 && <TabContent1 />}
       {tab === 1 && <TabContent2 />}
 
-      <button
-        customId="save"
-        onClick={async (ctx) => {
-          await setUserData({ ...userData, saved: true });
-        }}
-      >
-        Save
-      </button>
+      <ActionRow>
+        <Button customId="save" style="primary">
+          Save
+        </Button>
+      </ActionRow>
     </>
   );
 }
@@ -888,29 +666,11 @@ function AdvancedUI() {
 
 ### パフォーマンス最適化
 
-1. **事前ロード**: 必要なstoreをまとめてロード
+1. **バッチング（将来の拡張）**: 現在は setter ごとにアダプターへ書き込む。再レンダリングはエンジン側で同一tick内がバッチングされる
 
-   ```typescript
-   await Promise.all([nameStore.get(), ageStore.get(), cityStore.get()]);
-   ```
+2. **部分更新**: 変更があったstoreのみ永続化（setter を呼んだ store だけが書き込まれる）
 
-2. **バッチング**: 複数の更新を1回にまとめる
-
-   ```typescript
-   // 自動的にバッチングされる
-   await setName("Jane");
-   await setAge(30);
-   // ハンドラー終了後に1回だけ再レンダリング
-   ```
-
-3. **部分更新**: 変更があったstoreのみ永続化
-
-   ```typescript
-   // 内部で自動的に最適化
-   // 変更されたstoreのみストレージに書き込む
-   ```
-
-4. **customIdの最適化**: 不要な情報を削減
+3. **customIdの最適化**: 不要な情報を削減
 
    ```typescript
    // ❌ 長すぎる
@@ -941,16 +701,19 @@ function AdvancedUI() {
 - [ ] useReducerベースの実装
 - [ ] シンタックスシュガー
 
-### Phase 4: atomWithStorageの実装
+### Phase 4: 外部ストアの実装（実装済み）
 
-- [ ] Storageインターフェース
-- [ ] useAtom Hook
-- [ ] 非同期読み込み（事前ロード）
-- [ ] Suspense統合（オプション）
+- [x] Storageインターフェース（`StoreAdapter` + `createMemoryStoreAdapter`）
+- [x] `createStore` / `DisactStore<T>`
+- [x] `useStoreState` Hook
+- [x] Suspense統合（非同期読み込み）
+- [x] カスタムシリアライザー
+- [x] エラーハンドリング（ErrorBoundary 統合、setter の reject 伝播）
 
 ### Phase 5: 最適化と拡張
 
-- [ ] 一括永続化
-- [ ] カスタムシリアライザー
-- [ ] エラーハンドリング
+- [ ] 一括永続化（書き込みバッチング）
+- [ ] 事前ロードAPI（Suspense なしで使えるように）
+- [ ] 複数ストアの並列プリロード
+- [ ] `refresh()` / `delete()`
 - [ ] パフォーマンス測定

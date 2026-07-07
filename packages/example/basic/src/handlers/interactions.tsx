@@ -11,6 +11,7 @@ import {
   createSessionFromMessageComponentInteraction,
   useEmbedState,
   useInteraction,
+  type DisactStore,
 } from "disact";
 import type {
   APIApplicationCommandInteraction,
@@ -25,8 +26,16 @@ import {
 import { context as otelContext } from "@opentelemetry/api";
 import type { Context } from "hono";
 import { getLogger } from "@logtape/logtape";
+import { StoreCounter } from "../components/StoreCounter";
+import { createUserCounterStore } from "../store/counterStore";
 
 const logger = getLogger(["example", "handlers"]);
+
+/**
+ * Interactionからユーザーidを取得する（ギルド内は member.user、DMは user）
+ */
+const getUserId = (interaction: APIInteraction): string =>
+  interaction.member?.user.id ?? interaction.user?.id ?? "anonymous";
 
 /**
  * Discord Interactionを処理するハンドラー
@@ -96,7 +105,13 @@ export const handleInteraction = async (c: Context): Promise<APIInteractionRespo
  * @param title - タイトル
  * @returns JSX要素
  */
-const DemoComponent = ({ title }: { title: string }) => {
+const DemoComponent = ({
+  title,
+  counterStore,
+}: {
+  title: string;
+  counterStore: DisactStore<number>;
+}) => {
   useInteraction(() => {
     logger.info("Interaction callback executed for message components", {
       title,
@@ -148,6 +163,10 @@ const DemoComponent = ({ title }: { title: string }) => {
           ]}
         />
       </ActionRow>
+
+      <Separator />
+
+      <StoreCounter store={counterStore} />
     </Components>
   );
 };
@@ -178,9 +197,15 @@ const handleApplicationCommand = async (
     // DisactAppを作成
     const app = createDisactApp();
 
+    // ユーザーごとの永続カウンターストアを作成（リクエストハンドラースコープ）
+    const counterStore = createUserCounterStore(getUserId(interaction));
+
     // 共通のMessage Componentsを生成
     const element = (
-      <DemoComponent title={`Hello from disact! (コマンド: /${interaction.data.name})`} />
+      <DemoComponent
+        title={`Hello from disact! (コマンド: /${interaction.data.name})`}
+        counterStore={counterStore}
+      />
     );
 
     // JSXをレンダリングしてSessionに接続
@@ -224,10 +249,14 @@ const handleMessageComponent = async (
     // DisactAppを作成
     const app = createDisactApp();
 
+    // ユーザーごとの永続カウンターストアを作成（リクエストハンドラースコープ）
+    const counterStore = createUserCounterStore(getUserId(interaction));
+
     // 共通のMessage Componentsを生成
     const element = (
       <DemoComponent
         title={`ボタンがクリックされました！ (customId: ${interaction.data.custom_id})`}
+        counterStore={counterStore}
       />
     );
 
