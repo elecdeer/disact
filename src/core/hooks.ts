@@ -149,6 +149,20 @@ export const useMemo = <T>(factory: () => T, deps?: readonly unknown[]): T => {
 };
 
 /**
+ * コンポーネントの位置と hook の順番から決まる、描画をまたいで変わらない ID を返す。
+ */
+export const useId = (): string => {
+  const fiber = useFiber("useId");
+  const slot = nextSlot(fiber, "memo", (index) => ({
+    kind: "memo",
+    deps: [],
+    value: `${fiber.key}#${index}`,
+  }));
+  // slot には上で作った文字列だけが入る
+  return slot.value as string;
+};
+
+/**
  * deps が同じかどうかを判定する。deps を省略した場合は毎回違うものとして扱う。
  */
 const sameDeps = (

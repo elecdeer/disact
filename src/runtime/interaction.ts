@@ -1,5 +1,6 @@
 import type { APIInteraction, APIUser } from "discord-api-types/v10";
 import { createContext, useContext } from "../core/hooks.ts";
+import type { ModalRegistry } from "../modal/registry.ts";
 
 /** 描画のきっかけになった interaction の情報 */
 export interface InteractionInfo {
@@ -19,7 +20,17 @@ const EMPTY_INFO: InteractionInfo = {
   locale: undefined,
 };
 
-export const InteractionContext = createContext<InteractionInfo>(EMPTY_INFO);
+/**
+ * dispatch ごとの情報を描画中のコンポーネントに渡す。
+ * state の保存キー（コンポーネントの位置）を短く保つため、Provider を 1 段にまとめている
+ */
+export interface RuntimeValue {
+  readonly info: InteractionInfo;
+  /** useModal の登録先。createDisact の外での描画では undefined */
+  readonly modals: ModalRegistry | undefined;
+}
+
+export const RuntimeContext = createContext<RuntimeValue>({ info: EMPTY_INFO, modals: undefined });
 
 /**
  * interaction から InteractionInfo を作る。
@@ -39,5 +50,5 @@ export const interactionInfo = (interaction: APIInteraction | undefined): Intera
  * 描画のきっかけになった interaction の情報を読む。
  */
 export const useInteraction = (): InteractionInfo => {
-  return useContext(InteractionContext);
+  return useContext(RuntimeContext).info;
 };

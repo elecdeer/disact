@@ -1,7 +1,9 @@
 import type {
   APIInteractionResponse,
   APIInteractionResponseCallbackData,
+  APIModalInteractionResponseCallbackData,
 } from "discord-api-types/v10";
+import { DisactError } from "../core/errors.ts";
 import type { SerializedMessage } from "../core/components/message.ts";
 import { createInteractionWebhook, type DiscordRestOptions } from "./rest.ts";
 
@@ -23,6 +25,8 @@ export interface Responder {
   readonly ephemeral: (content: string) => Promise<void>;
   /** まだ応答していなければ、メッセージを変えずに応答だけ済ませる（後から update できる） */
   readonly defer: () => void;
+  /** modal を開く。最初の応答でしか開けないので、応答済みならエラーにする */
+  readonly modal: (data: APIModalInteractionResponseCallbackData) => void;
 }
 
 /**
@@ -59,6 +63,14 @@ export const createResponder = (
     },
     defer: () => {
       respond({ type: 6 });
+    },
+    modal: (data) => {
+      if (!respond({ type: 9, data })) {
+        throw new DisactError(
+          "modal は最初の応答でしか開けません。flush した後や、処理が遅れて自動で defer した後には open できません",
+          [],
+        );
+      }
     },
   };
 };

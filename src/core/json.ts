@@ -30,6 +30,8 @@ export type JsonCompatible<T> = T extends string | number | boolean | null
  * T が JSON として保存できなければ、エラーメッセージつきの引数を 1 つ要求する。
  * 残余引数の型に使い、呼び出し側で型エラーにする。
  */
-export type RequireJson<T, Message extends string> = [T] extends [JsonCompatible<T>]
+export type RequireJson<T, Message extends string> = [T] extends [JsonValue]
   ? []
-  : [error: Message];
+  : [T] extends [JsonCompatible<T>]
+    ? []
+    : [error: Message];

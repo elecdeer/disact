@@ -1,12 +1,17 @@
 import {
+  type APIComponentInLabel,
   type APIInteractionDataResolved,
   type APIInteractionResponse,
   type APIMessage,
   type APIMessageComponentInteraction,
   type APIMessageTopLevelComponent,
+  type APIModalInteractionResponseCallbackData,
+  type APIModalSubmission,
+  type APIModalSubmitInteraction,
   type APIUser,
   type GuildMemberFlags,
   Locale,
+  type ModalSubmitComponent,
 } from "discord-api-types/v10";
 import type { SerializedMessage } from "../core/components/message.ts";
 import type { Disact, RenderMessageOptions } from "../runtime/app.ts";
@@ -39,6 +44,63 @@ export interface ComponentInteractionInit {
   readonly locale?: Locale;
 }
 
+const CHANNEL = { id: "200000000000000001", type: 0 } as const;
+const MEMBER_FIELDS = {
+  roles: [],
+  joined_at: "2026-01-01T00:00:00.000Z",
+  deaf: false,
+  mute: false,
+  // フラグが何も立っていない状態。GuildMemberFlags には 0 の値が定義されていない
+  flags: 0 as GuildMemberFlags,
+  permissions: "0",
+};
+
+/**
+ * テスト用に、Bot が送ったメッセージを組み立てる。
+ */
+const createTestMessage = (
+  message: SerializedMessage,
+  invoker: APIUser | undefined,
+): APIMessage => ({
+  id: "300000000000000001",
+  channel_id: CHANNEL.id,
+  author: { ...TEST_USER, id: "400000000000000001", username: "bot", bot: true },
+  content: "",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  edited_timestamp: null,
+  tts: false,
+  mention_everyone: false,
+  mentions: [],
+  mention_roles: [],
+  attachments: [],
+  embeds: [],
+  pinned: false,
+  type: 0,
+  flags: message.flags,
+  components: message.components,
+  interaction_metadata:
+    invoker === undefined
+      ? undefined
+      : { id: "500000000000000001", type: 2, user: invoker, authorizing_integration_owners: {} },
+});
+
+/**
+ * interaction に共通のフィールドを組み立てる。
+ */
+const interactionCommon = (locale: Locale | undefined) => ({
+  id: "600000000000000001",
+  application_id: "400000000000000001",
+  token: "test-token",
+  version: 1 as const,
+  app_permissions: "0",
+  locale: locale ?? Locale.Japanese,
+  entitlements: [],
+  authorizing_integration_owners: {},
+  attachment_size_limit: 0,
+  channel: CHANNEL,
+  channel_id: CHANNEL.id,
+});
+
 /**
  * テスト用に、ボタンやセレクトメニューの interaction を組み立てる。
  */
@@ -46,35 +108,6 @@ export const createComponentInteraction = (
   init: ComponentInteractionInit,
 ): APIMessageComponentInteraction => {
   const user = init.user ?? TEST_USER;
-  const channel = { id: "200000000000000001", type: 0 } as const;
-  const message: APIMessage = {
-    id: "300000000000000001",
-    channel_id: channel.id,
-    author: { ...TEST_USER, id: "400000000000000001", username: "bot", bot: true },
-    content: "",
-    timestamp: "2026-01-01T00:00:00.000Z",
-    edited_timestamp: null,
-    tts: false,
-    mention_everyone: false,
-    mentions: [],
-    mention_roles: [],
-    attachments: [],
-    embeds: [],
-    pinned: false,
-    type: 0,
-    flags: init.message.flags,
-    components: init.message.components,
-    interaction_metadata:
-      init.invoker === undefined
-        ? undefined
-        : {
-            id: "500000000000000001",
-            type: 2,
-            user: init.invoker,
-            authorizing_integration_owners: {},
-          },
-  };
-
   const data =
     init.componentType === 2
       ? { component_type: 2, custom_id: init.customId }
@@ -84,21 +117,10 @@ export const createComponentInteraction = (
           values: [...(init.values ?? [])],
           resolved: init.resolved ?? {},
         };
-
   const common = {
-    id: "600000000000000001",
-    application_id: "400000000000000001",
+    ...interactionCommon(init.locale),
     type: 3,
-    token: "test-token",
-    version: 1,
-    app_permissions: "0",
-    locale: init.locale ?? Locale.Japanese,
-    entitlements: [],
-    authorizing_integration_owners: {},
-    attachment_size_limit: 0,
-    channel,
-    channel_id: channel.id,
-    message,
+    message: createTestMessage(init.message, init.invoker),
   } satisfies Partial<APIMessageComponentInteraction>;
 
   // data の component_type と values / resolved の対応は上で作り分けているが、
@@ -106,21 +128,102 @@ export const createComponentInteraction = (
   const dataTyped = data as APIMessageComponentInteraction["data"];
   return init.guildId === undefined
     ? { ...common, data: dataTyped, user }
-    : {
-        ...common,
-        data: dataTyped,
-        guild_id: init.guildId,
-        member: {
-          user,
-          roles: [],
-          joined_at: "2026-01-01T00:00:00.000Z",
-          deaf: false,
-          mute: false,
-          // フラグが何も立っていない状態。GuildMemberFlags には 0 の値が定義されていない
-          flags: 0 as GuildMemberFlags,
-          permissions: "0",
-        },
+    : { ...common, data: dataTyped, guild_id: init.guildId, member: { user, ...MEMBER_FIELDS } };
+};
+
+/** modal の入力欄に入れる値。TextInput と RadioGroup は文字列、選択系は値の配列、Checkbox は真偽値 */
+export type ModalInputValue = string | readonly string[] | boolean | undefined;
+
+export interface ModalSubmitInteractionInit {
+  /** 開かれた modal */
+  readonly modal: APIModalInteractionResponseCallbackData;
+  /** 入力欄の name ごとの値。省略した入力欄は空のまま送る */
+  readonly values: Readonly<Record<string, ModalInputValue>>;
+  /** UserSelect や FileUpload で選んだ値の解決済みの情報 */
+  readonly resolved?: APIInteractionDataResolved;
+  readonly user?: APIUser;
+  /** modal を開いたボタンを含むメッセージ */
+  readonly message: SerializedMessage;
+  readonly invoker?: APIUser;
+  readonly guildId?: string;
+  readonly locale?: Locale;
+}
+
+/**
+ * modal の入力欄に、送信する値を入れる。
+ */
+const submittedComponent = (
+  component: APIComponentInLabel,
+  value: ModalInputValue,
+): ModalSubmitComponent => {
+  const values = Array.isArray(value) ? [...value] : [];
+  switch (component.type) {
+    case 4:
+      return {
+        type: 4,
+        custom_id: component.custom_id,
+        value: typeof value === "string" ? value : "",
       };
+    case 21:
+      return {
+        type: 21,
+        custom_id: component.custom_id,
+        value: typeof value === "string" ? value : null,
+      };
+    case 23:
+      return { type: 23, custom_id: component.custom_id, value: value === true };
+    case 3:
+      return { type: 3, custom_id: component.custom_id, values };
+    case 5:
+      return { type: 5, custom_id: component.custom_id, values };
+    case 6:
+      return { type: 6, custom_id: component.custom_id, values };
+    case 7:
+      return { type: 7, custom_id: component.custom_id, values };
+    case 8:
+      return { type: 8, custom_id: component.custom_id, values };
+    case 19:
+      return { type: 19, custom_id: component.custom_id, values };
+    case 22:
+      return { type: 22, custom_id: component.custom_id, values };
+    default:
+      throw new Error("modal の入力欄の種類に対応していません");
+  }
+};
+
+/**
+ * テスト用に、modal の submit の interaction を組み立てる。
+ */
+export const createModalSubmitInteraction = (
+  init: ModalSubmitInteractionInit,
+): APIModalSubmitInteraction => {
+  const user = init.user ?? TEST_USER;
+  const data: APIModalSubmission = {
+    custom_id: init.modal.custom_id,
+    components: init.modal.components.flatMap((component) =>
+      component.type === 18
+        ? [
+            {
+              type: 18,
+              component: submittedComponent(
+                component.component,
+                init.values[component.component.custom_id],
+              ),
+            },
+          ]
+        : [],
+    ),
+    resolved: init.resolved,
+  };
+  const common = {
+    ...interactionCommon(init.locale),
+    type: 5,
+    data,
+    message: createTestMessage(init.message, init.invoker),
+  } satisfies Partial<APIModalSubmitInteraction>;
+  return init.guildId === undefined
+    ? { ...common, user }
+    : { ...common, guild_id: init.guildId, member: { user, ...MEMBER_FIELDS } };
 };
 
 /** createTestSession の操作の結果 */
@@ -153,6 +256,13 @@ export interface TestSession {
   dispatch(
     init: Omit<ComponentInteractionInit, "message" | "invoker" | "guildId">,
   ): Promise<InteractionResult>;
+  /** 開いている modal。開いていなければ undefined */
+  readonly modal: APIModalInteractionResponseCallbackData | undefined;
+  /** 開いている modal に値を入れて送信する */
+  submitModal(
+    values: Readonly<Record<string, ModalInputValue>>,
+    options?: { resolved?: APIInteractionDataResolved; user?: APIUser },
+  ): Promise<InteractionResult>;
   /** メッセージ内のテキスト（TextDisplay の内容）を順に返す */
   texts(): string[];
 }
@@ -170,22 +280,32 @@ export const createTestSession = async <P extends object>(
   const invoker =
     options.invoker === null ? undefined : (options.invoker ?? options.user ?? TEST_USER);
 
-  const dispatch: TestSession["dispatch"] = async (init) => {
-    const response = await app.dispatchComponent(
-      createComponentInteraction({
-        ...init,
-        user: init.user ?? options.user,
-        message,
-        invoker,
-        guildId: options.guildId,
-      }),
-    );
+  let modal: APIModalInteractionResponseCallbackData | undefined;
+
+  /**
+   * 応答を、表示中のメッセージと modal に反映する。
+   */
+  const apply = (response: APIInteractionResponse | undefined): InteractionResult => {
     if (response?.type === 7 && response.data !== undefined) {
       const { flags = message.flags, components = message.components } = response.data;
       message = { ...message, flags, components };
     }
+    modal = response?.type === 9 ? response.data : undefined;
     return { response };
   };
+
+  const dispatch: TestSession["dispatch"] = async (init) =>
+    apply(
+      await app.dispatchComponent(
+        createComponentInteraction({
+          ...init,
+          user: init.user ?? options.user,
+          message,
+          invoker,
+          guildId: options.guildId,
+        }),
+      ),
+    );
 
   return {
     get message() {
@@ -221,6 +341,25 @@ export const createTestSession = async <P extends object>(
       });
     },
     dispatch,
+    get modal() {
+      return modal;
+    },
+    async submitModal(values, submitOptions = {}) {
+      if (modal === undefined) throw new Error("modal が開いていません");
+      return apply(
+        await app.dispatchModalSubmit(
+          createModalSubmitInteraction({
+            modal,
+            values,
+            resolved: submitOptions.resolved,
+            user: submitOptions.user ?? options.user,
+            message,
+            invoker,
+            guildId: options.guildId,
+          }),
+        ),
+      );
+    },
     texts() {
       const result: string[] = [];
       findComponent(message.components, (component) => {

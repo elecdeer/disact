@@ -86,14 +86,18 @@ custom_id → instanceId / path / event を取り出す
 ## modal
 
 - Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
-- `defineModal<Props, Values>(id, (props, fields) => <Modal>…</Modal>)` で中身を JSX で書く
-  - 第2引数の型付きフィールドコンポーネント（`TextInput` など）は `name` が `Values` のキーに制約され、値の型と `required` も型チェックされる
-  - フィールドの置き忘れだけは型で検出できないため、開発時に Proxy で検出する。Standard Schema を渡した場合は submit 時に検証する
-- フィールドの custom_id は `name` そのものにする。submit 時に modal を描画し直す必要はない
-- 親の view では `useModal(Modal, { onSubmit: (values, props, { reject }) => … })` で受け取る
+- `defineModal<Props, Values>(name, (props, fields) => <Modal title>…</Modal>, { schema })` で中身を JSX で書く
+  - 第 2 引数の型付きの入力欄（`TextInput` / `StringSelect` / `UserSelect` / `RoleSelect` / `MentionableSelect` / `ChannelSelect` / `FileUpload` / `RadioGroup` / `CheckboxGroup` / `Checkbox`）は、`name` が `Values` のキーに制約され、値の型と `required` も型チェックされる。`fieldsFor<Values>()` でも同じものを作れる
+  - 入力欄は `label` / `description` を自分で持ち、Discord の Label で包んで出力する（`<Label>` で包む書き方より短く、型も付けやすいため）
+  - 入力欄の置き忘れだけは型で検出できないため、開発時は Proxy で検出する。Standard Schema を渡した場合は submit 時に検証し、失敗したら reject する
+  - 入力欄の custom_id は `name` そのもの。submit 時に modal を描画し直す必要はない
+- 親の view では `useModal(Modal, { onSubmit: (values, props, { reject }) => … })` で受け取り、handler の中で `open(props)` する
+  - open に渡した props は useModal の内部の state として保存する。modal の custom_id には view の state と同じ payload（埋め込みか store の参照）を入れ、submit 時に view を復元する
+  - submit 時に useModal を見つけるため、hook の位置から ID を作る `useId` を使う
+  - interaction の情報と modal の登録先は 1 つの内部 Context でまとめて渡す（Provider の段数を増やすと state の保存キーが長くなるため）
 - `open()` は最初の応答より前に呼ぶ必要がある（`flush()` や自動 defer の後はエラー）
-- `reject(msg)` は入力値を保持したまま ephemeral のエラーと「再入力」ボタンを返す
-- view の外（スラッシュコマンド）からも `defineModal` を単体で開ける
+- open と同時に変えた state は保存するが、modal で応答するのでメッセージの表示は submit まで変わらない
+- `reject(msg)` は理由を ephemeral で返し、state は変えない
 
 ## 後回しにしたもの
 
@@ -103,6 +107,9 @@ custom_id → instanceId / path / event を取り出す
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み
 - スラッシュコマンドの定義と登録、i18n
+- Discord のシミュレータ: Discord API のモックサーバーとして動き、ブラウザ上でメッセージや modal の UI を模擬して操作できるもの
+- react-testing-library のように、表示内容（ラベルやテキスト）でコンポーネントを探して操作・検証できるテスト用ライブラリ（現状の `disact/testing` の createTestSession を発展させる）
+- modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
 
 ## コーディング規約
 

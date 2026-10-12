@@ -137,3 +137,32 @@ export {
   type RequestContext,
 } from "./http/handler.ts";
 export { importPublicKey, verifySignature } from "./http/verify.ts";
+export {
+  type CheckboxFieldProps,
+  type CheckboxGroupFieldProps,
+  type FieldBaseProps,
+  type FileUploadFieldProps,
+  Modal,
+  type ModalProps,
+  type RadioGroupFieldProps,
+  type SerializedModal,
+  type StringSelectFieldProps,
+  type TextInputFieldProps,
+  type AutoSelectFieldProps,
+} from "./core/components/modal.ts";
+export { serializeModal } from "./core/serialize.ts";
+export { useId } from "./core/hooks.ts";
+export {
+  defineModal,
+  fieldsFor,
+  type ModalDefinition,
+  type ModalFields,
+  type ModalOptions,
+} from "./modal/define-modal.ts";
+export type { ModalSubmitContext } from "./modal/registry.ts";
+export type {
+  StandardSchemaIssue,
+  StandardSchemaResult,
+  StandardSchemaV1,
+} from "./modal/standard-schema.ts";
+export { type ModalHandle, type UseModalOptions, useModal } from "./modal/use-modal.ts";

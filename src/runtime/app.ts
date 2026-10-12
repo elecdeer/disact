@@ -2,15 +2,18 @@ import type {
   APIInteraction,
   APIInteractionResponse,
   APIMessageComponentInteraction,
+  APIModalSubmitInteraction,
 } from "discord-api-types/v10";
 import type { SerializedMessage } from "../core/components/message.ts";
 import { createElement, type DisactElement } from "../core/element.ts";
 import { DisactError } from "../core/errors.ts";
 import { type ComponentEvent, createComponentEvent } from "../core/event.ts";
-import type { HostEvent, HostNode, RenderedNode } from "../core/host.ts";
+import type { HostEvent, HostNode, NodePath, RenderedNode } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
-import { createRenderer, type Renderer } from "../core/renderer.ts";
-import { serializeMessage } from "../core/serialize.ts";
+import { createRenderer, type Renderer, renderToTree } from "../core/renderer.ts";
+import { serializeMessage, serializeModal } from "../core/serialize.ts";
+import { createModalRegistry, type ModalRegistry, ModalRejection } from "../modal/registry.ts";
+import { parseModalValues, strictValues } from "../modal/values.ts";
 import {
   type CustomIdData,
   decodeCustomId,
@@ -18,8 +21,8 @@ import {
   handlerId,
   type ViewSnapshot,
 } from "./custom-id.ts";
-import { randomId } from "./encoding.ts";
-import { InteractionContext, type InteractionInfo, interactionInfo } from "./interaction.ts";
+import { randomId, shortHash } from "./encoding.ts";
+import { type InteractionInfo, interactionInfo, RuntimeContext } from "./interaction.ts";
 import { createResponder, type Responder } from "./responder.ts";
 import type { DiscordRestOptions } from "./rest.ts";
 import type { StateStore } from "./store.ts";
@@ -96,6 +99,14 @@ export interface Disact {
     interaction: APIMessageComponentInteraction,
     options?: DispatchOptions,
   ) => Promise<APIInteractionResponse | undefined>;
+  /**
+   * useModal で開いた modal の submit を処理し、最初の応答を返す。
+   * disact が作った custom_id でなければ undefined を返す。
+   */
+  readonly dispatchModalSubmit: (
+    interaction: APIModalSubmitInteraction,
+    options?: DispatchOptions,
+  ) => Promise<APIInteractionResponse | undefined>;
 }
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
@@ -104,9 +115,20 @@ interface Persistence {
   readonly revision: number | null;
 }
 
-type Finalized =
-  | { readonly kind: "ok"; readonly message: SerializedMessage; readonly persistence: Persistence }
+type Persisted =
+  | {
+      readonly kind: "ok";
+      readonly payload: CustomIdData["payload"];
+      readonly persistence: Persistence;
+    }
   | { readonly kind: "conflict" };
+
+/** 描画できる状態の view */
+interface PreparedView {
+  readonly renderer: Renderer;
+  readonly root: DisactElement;
+  readonly modals: ModalRegistry;
+}
 
 /**
  * disact のアプリケーションを作る。
@@ -128,32 +150,32 @@ export const createDisact = (options: DisactOptions): Disact => {
     view: ViewDefinition<never>,
     snapshot: ViewSnapshot,
     info: InteractionInfo,
-  ): { renderer: Renderer; root: DisactElement } => {
+  ): PreparedView => {
     const renderer = createRenderer({
       state: snapshot.state,
       dev: options.dev,
       onWarning: options.onWarning,
     });
+    const modals = createModalRegistry();
     // props は保存した JSON。JSON のオブジェクト以外は空の props として扱う
     const props =
       typeof snapshot.props === "object" && snapshot.props !== null ? snapshot.props : {};
     const root = createElement(
-      InteractionContext.Provider,
-      { value: info, children: createElement(view.component, props, null) },
+      RuntimeContext.Provider,
+      { value: { info, modals }, children: createElement(view.component, props, null) },
       null,
     );
-    return { renderer, root };
+    return { renderer, root, modals };
   };
 
   /**
-   * 描画結果をメッセージの JSON にする。state が custom_id に収まらなければ store に保存する。
+   * view の状態を、custom_id に埋め込むか store に保存する。
    */
-  const finalize = async (
+  const persist = async (
     view: ViewDefinition<never>,
-    tree: readonly RenderedNode[],
     snapshot: ViewSnapshot,
     persistence: Persistence,
-  ): Promise<Finalized> => {
+  ): Promise<Persisted> => {
     const inline = { kind: "inline", snapshot } as const;
     const fitsInline =
       encodeCustomId({
@@ -162,39 +184,49 @@ export const createDisact = (options: DisactOptions): Disact => {
         handler: "0000000",
         payload: inline,
       }) !== undefined;
+    if (fitsInline) return { kind: "ok", payload: inline, persistence };
 
-    let payload: CustomIdData["payload"] = inline;
-    let next = persistence;
-    if (!fitsInline) {
-      if (options.store === undefined) {
-        throw new DisactError(
-          "props と state が custom_id に収まりません。createDisact の store を指定してください",
-          [],
-        );
-      }
-      const instanceId = persistence.instanceId ?? randomId();
-      const saved = await options.store.save(instanceId, snapshot, persistence.revision);
-      if (!saved) return { kind: "conflict" };
-      payload = { kind: "ref", instanceId };
-      next = { instanceId, revision: (persistence.revision ?? 0) + 1 };
+    if (options.store === undefined) {
+      throw new DisactError(
+        "props と state が custom_id に収まりません。createDisact の store を指定してください",
+        [],
+      );
     }
-
-    const message = serializeMessage(tree, {
-      customId: (node, event) => {
-        const id = encodeCustomId({
-          view: view.name,
-          version: view.version,
-          handler: handlerId(node.path, event),
-          payload,
-        });
-        if (id === undefined) {
-          throw new DisactError("custom_id が 100 文字を超えました", node.path);
-        }
-        return id;
-      },
-    });
-    return { kind: "ok", message, persistence: next };
+    const instanceId = persistence.instanceId ?? randomId();
+    const saved = await options.store.save(instanceId, snapshot, persistence.revision);
+    if (!saved) return { kind: "conflict" };
+    return {
+      kind: "ok",
+      payload: { kind: "ref", instanceId },
+      persistence: { instanceId, revision: (persistence.revision ?? 0) + 1 },
+    };
   };
+
+  /**
+   * custom_id を組み立てる。100 文字を超えたらエラーにする。
+   */
+  const customIdOf = (
+    view: ViewDefinition<never>,
+    handler: string,
+    payload: CustomIdData["payload"],
+    path: NodePath,
+  ): string => {
+    const id = encodeCustomId({ view: view.name, version: view.version, handler, payload });
+    if (id === undefined) throw new DisactError("custom_id が 100 文字を超えました", path);
+    return id;
+  };
+
+  /**
+   * 描画結果をメッセージの JSON にする。
+   */
+  const toMessage = (
+    view: ViewDefinition<never>,
+    tree: readonly RenderedNode[],
+    payload: CustomIdData["payload"],
+  ): SerializedMessage =>
+    serializeMessage(tree, {
+      customId: (node, event) => customIdOf(view, handlerId(node.path, event), payload, node.path),
+    });
 
   /**
    * 保存されている view の状態を取り出す。見つからなければ undefined を返す。
@@ -215,6 +247,90 @@ export const createDisact = (options: DisactOptions): Disact => {
   };
 
   /**
+   * custom_id から view を復元し、描画できる状態にする。復元できなければ期限切れを応答して undefined を返す。
+   */
+  const resume = async (
+    data: CustomIdData,
+    responder: Responder,
+    info: InteractionInfo,
+  ): Promise<
+    | {
+        readonly view: ViewDefinition<never>;
+        readonly prepared: PreparedView;
+        readonly snapshot: ViewSnapshot;
+        /** 現在の state で描画し直してメッセージを更新する。競合したら false を返す */
+        readonly commit: () => Promise<boolean>;
+        /** open が要求された modal を開く */
+        readonly openModal: (id: string) => Promise<void>;
+      }
+    | undefined
+  > => {
+    const view = views.get(data.view);
+    const restored =
+      view !== undefined && view.version === data.version ? await restore(data) : undefined;
+    if (view === undefined || restored === undefined) {
+      await responder.ephemeral(messages.expired);
+      return undefined;
+    }
+    const { snapshot } = restored;
+    let persistence = restored.persistence;
+    const prepared = prepare(view, snapshot, info);
+    const { renderer, root, modals } = prepared;
+
+    /**
+     * 現在の state を保存する。競合したら競合を応答して undefined を返す。
+     */
+    const save = async (): Promise<
+      { tree: RenderedNode[]; payload: CustomIdData["payload"] } | undefined
+    > => {
+      const tree = await renderer.render(root);
+      const result = await persist(
+        view,
+        { props: snapshot.props, state: renderer.snapshot() },
+        persistence,
+      );
+      if (result.kind === "conflict") {
+        await responder.ephemeral(messages.conflict);
+        return undefined;
+      }
+      persistence = result.persistence;
+      return { tree, payload: result.payload };
+    };
+
+    return {
+      view,
+      prepared,
+      snapshot,
+      commit: async () => {
+        const saved = await save();
+        if (saved === undefined) return false;
+        await responder.update(toMessage(view, saved.tree, saved.payload));
+        return true;
+      },
+      openModal: async (id) => {
+        // modal は最初の応答でしか開けない。応答済みなら state を保存せずに失敗させる
+        if (responder.responded()) {
+          throw new DisactError(
+            "modal は最初の応答でしか開けません。flush した後や、処理が遅れて自動で defer した後には open できません",
+            [],
+          );
+        }
+        const saved = await save();
+        if (saved === undefined) return;
+        const entry = modals.entries.get(id);
+        if (entry === undefined || entry.pending === null) {
+          throw new DisactError("open した modal が見つかりません", []);
+        }
+        const modal = serializeModal(await renderToTree(await entry.render(entry.pending)));
+        responder.modal({
+          custom_id: customIdOf(view, modalHandlerId(id), saved.payload, []),
+          ...modal,
+        });
+      },
+    };
+  };
+
+  /**
    * component interaction を処理し、応答を responder に送る。
    */
   const processComponent = async (
@@ -222,39 +338,9 @@ export const createDisact = (options: DisactOptions): Disact => {
     data: CustomIdData,
     responder: Responder,
   ): Promise<void> => {
-    const view = views.get(data.view);
-    if (view === undefined || view.version !== data.version) {
-      await responder.ephemeral(messages.expired);
-      return;
-    }
-    const restored = await restore(data);
-    if (restored === undefined) {
-      await responder.ephemeral(messages.expired);
-      return;
-    }
-    const { snapshot } = restored;
-    let persistence = restored.persistence;
-    const { renderer, root } = prepare(view, snapshot, interactionInfo(interaction));
-
-    /**
-     * 現在の state で描画し直してメッセージを更新する。競合したら false を返す。
-     */
-    const commit = async (): Promise<boolean> => {
-      const tree = await renderer.render(root);
-      const result = await finalize(
-        view,
-        tree,
-        { props: snapshot.props, state: renderer.snapshot() },
-        persistence,
-      );
-      if (result.kind === "conflict") {
-        await responder.ephemeral(messages.conflict);
-        return false;
-      }
-      persistence = result.persistence;
-      await responder.update(result.message);
-      return true;
-    };
+    const resumed = await resume(data, responder, interactionInfo(interaction));
+    if (resumed === undefined) return;
+    const { view, prepared, commit, openModal } = resumed;
 
     const event = createComponentEvent(interaction, async () => {
       await commit();
@@ -264,13 +350,86 @@ export const createDisact = (options: DisactOptions): Disact => {
       return;
     }
 
-    const target = findHandler(await renderer.render(root), data.handler);
+    const target = findHandler(await prepared.renderer.render(prepared.root), data.handler);
     if (target === undefined) {
       await responder.ephemeral(messages.expired);
       return;
     }
     await invokeHandler(target.node, target.event, event);
+
+    const openRequest = prepared.modals.openRequest;
+    if (openRequest !== undefined) {
+      await openModal(openRequest);
+      return;
+    }
     await commit();
+  };
+
+  /**
+   * modal submit を処理し、応答を responder に送る。
+   */
+  const processModalSubmit = async (
+    interaction: APIModalSubmitInteraction,
+    data: CustomIdData,
+    responder: Responder,
+  ): Promise<void> => {
+    const resumed = await resume(data, responder, interactionInfo(interaction));
+    if (resumed === undefined) return;
+    const { prepared, commit } = resumed;
+
+    await prepared.renderer.render(prepared.root);
+    const found = [...prepared.modals.entries].find(([id]) => modalHandlerId(id) === data.handler);
+    const entry = found?.[1];
+    if (entry === undefined || entry.pending === null) {
+      await responder.ephemeral(messages.expired);
+      return;
+    }
+
+    const user = interaction.member?.user ?? interaction.user;
+    if (user === undefined) throw new TypeError("interaction に操作したユーザーの情報がありません");
+    const values = parseModalValues(interaction.data);
+    try {
+      await entry.submit(options.dev === true ? strictValues(values) : values, entry.pending, {
+        user,
+        interaction,
+        reject: (message) => {
+          throw new ModalRejection(message);
+        },
+      });
+    } catch (error) {
+      if (error instanceof ModalRejection) {
+        await responder.ephemeral(error.message);
+        return;
+      }
+      throw error;
+    }
+    entry.clear();
+    await commit();
+  };
+
+  /**
+   * 処理を始め、期限を過ぎたら defer する。最初の応答を返す。
+   */
+  const run = (
+    interaction: { readonly application_id: string; readonly token: string },
+    process: (responder: Responder) => Promise<void>,
+    dispatchOptions: DispatchOptions,
+  ): Promise<APIInteractionResponse> => {
+    const responder = createResponder(interaction, options.rest);
+    const timer = setTimeout(responder.defer, options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS);
+    const work = process(responder)
+      .catch(async (error: unknown) => {
+        options.onError?.(error);
+        await responder.ephemeral(messages.error);
+      })
+      .catch((error: unknown) => {
+        // エラーの通知自体が失敗した場合（webhook の失敗など）
+        options.onError?.(error);
+        responder.defer();
+      })
+      .finally(() => clearTimeout(timer));
+    dispatchOptions.waitUntil?.(work);
+    return responder.initial;
   };
 
   return {
@@ -287,9 +446,8 @@ export const createDisact = (options: DisactOptions): Disact => {
         interactionInfo(renderOptions.interaction),
       );
       const tree = await renderer.render(root);
-      const result = await finalize(
+      const result = await persist(
         registered,
-        tree,
         { props: snapshot.props, state: renderer.snapshot() },
         { instanceId: undefined, revision: null },
       );
@@ -297,31 +455,35 @@ export const createDisact = (options: DisactOptions): Disact => {
         // 新しい instance ID での保存は、ID の衝突が無い限り競合しない
         throw new DisactError("state の保存が競合しました", []);
       }
-      return result.message;
+      return toMessage(registered, tree, result.payload);
     },
 
     dispatchComponent: async (interaction, dispatchOptions = {}) => {
       const data = decodeCustomId(interaction.data.custom_id);
       if (data === undefined) return undefined;
+      return run(
+        interaction,
+        (responder) => processComponent(interaction, data, responder),
+        dispatchOptions,
+      );
+    },
 
-      const responder = createResponder(interaction, options.rest);
-      const timer = setTimeout(responder.defer, options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS);
-      const work = processComponent(interaction, data, responder)
-        .catch(async (error: unknown) => {
-          options.onError?.(error);
-          await responder.ephemeral(messages.error);
-        })
-        .catch((error: unknown) => {
-          // エラーの通知自体が失敗した場合（webhook の失敗など）
-          options.onError?.(error);
-          responder.defer();
-        })
-        .finally(() => clearTimeout(timer));
-      dispatchOptions.waitUntil?.(work);
-      return responder.initial;
+    dispatchModalSubmit: async (interaction, dispatchOptions = {}) => {
+      const data = decodeCustomId(interaction.data.custom_id);
+      if (data === undefined) return undefined;
+      return run(
+        interaction,
+        (responder) => processModalSubmit(interaction, data, responder),
+        dispatchOptions,
+      );
     },
   };
 };
+
+/**
+ * useModal の ID から、modal の custom_id に入れる識別子を作る。
+ */
+const modalHandlerId = (id: string): string => shortHash(`${id}#modal`);
 
 /**
  * 操作したユーザーが view を操作できるか判定する。

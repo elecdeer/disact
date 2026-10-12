@@ -1,4 +1,5 @@
 import { Message, type SerializedMessage } from "./components/message.ts";
+import { Modal, type SerializedModal } from "./components/modal.ts";
 import { DisactError } from "./errors.ts";
 import {
   type AnyHostComponent,
@@ -58,6 +59,25 @@ export const serializeMessage = (
     );
   }
   return message;
+};
+
+/**
+ * 描画結果のツリーを、modal の JSON（custom_id を除く）にする。ルートは `<Modal>` でなければならない。
+ */
+export const serializeModal = (tree: readonly RenderedNode[]): SerializedModal => {
+  const modalDefinition = definitionOf(Modal);
+  const roots = tree.filter((node) => node.kind === "host" || node.value.trim() !== "");
+  const [root] = roots;
+  if (roots.length !== 1 || root?.kind !== "host" || root.definition !== modalDefinition) {
+    throw new DisactError("modal の描画結果は <Modal> 要素 1 つにしてください", []);
+  }
+  // 入力欄の custom_id は name をそのまま使うので、customId は呼ばれない
+  const context = createSerializeContext({
+    customId: (node) => {
+      throw new DisactError("modal の中には interaction を受け取る要素を置けません", node.path);
+    },
+  });
+  return context.serializeNode(root, modalDefinition);
 };
 
 /**

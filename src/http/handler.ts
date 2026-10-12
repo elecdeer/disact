@@ -139,6 +139,11 @@ export const createInteractionHandler = (
         if (response !== undefined) return response;
         break;
       }
+      case 5: {
+        const response = await app.dispatchModalSubmit(interaction, context);
+        if (response !== undefined) return response;
+        break;
+      }
     }
     return options.fallback?.(interaction);
   };
