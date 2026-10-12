@@ -118,3 +118,22 @@ export {
   type ViewOptions,
 } from "./runtime/view.ts";
 export type { ViewSnapshot } from "./runtime/custom-id.ts";
+export type { DispatchOptions } from "./runtime/app.ts";
+export { type BackgroundTasks, createBackgroundTasks } from "./runtime/background.ts";
+export {
+  createInteractionWebhook,
+  DiscordApiError,
+  type DiscordRestOptions,
+  type InteractionWebhook,
+  sendInteractionCallback,
+} from "./runtime/rest.ts";
+export {
+  type CommandContext,
+  type CommandDefinition,
+  type CommandHandler,
+  createInteractionHandler,
+  type InteractionHandler,
+  type InteractionHandlerOptions,
+  type RequestContext,
+} from "./http/handler.ts";
+export { importPublicKey, verifySignature } from "./http/verify.ts";

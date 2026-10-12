@@ -9,7 +9,7 @@ import { DisactError } from "../core/errors.ts";
 import { type ComponentEvent, createComponentEvent } from "../core/event.ts";
 import type { HostEvent, HostNode, RenderedNode } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
-import { createRenderer, type Renderer, type StateSnapshot } from "../core/renderer.ts";
+import { createRenderer, type Renderer } from "../core/renderer.ts";
 import { serializeMessage } from "../core/serialize.ts";
 import {
   type CustomIdData,
@@ -20,10 +20,13 @@ import {
 } from "./custom-id.ts";
 import { randomId } from "./encoding.ts";
 import { InteractionContext, type InteractionInfo, interactionInfo } from "./interaction.ts";
+import { createResponder, type Responder } from "./responder.ts";
+import type { DiscordRestOptions } from "./rest.ts";
 import type { StateStore } from "./store.ts";
 import type { ViewAccess, ViewDefinition } from "./view.ts";
 
-const FLAG_EPHEMERAL = 1 << 6;
+/** 応答の期限（3 秒）に余裕を持たせて、自動で defer するまでの時間 */
+const DEFAULT_DEFER_AFTER_MS = 2000;
 
 /** 利用者に返すシステムメッセージ */
 export interface SystemMessages {
@@ -55,6 +58,10 @@ export interface DisactOptions {
   /** handler や描画で起きた例外を受け取る */
   readonly onError?: (error: unknown) => void;
   readonly messages?: Partial<SystemMessages>;
+  /** webhook でメッセージを更新するときの設定 */
+  readonly rest?: DiscordRestOptions;
+  /** 処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒 */
+  readonly deferAfterMs?: number;
 }
 
 export interface RenderMessageOptions {
@@ -62,22 +69,33 @@ export interface RenderMessageOptions {
   readonly interaction?: APIInteraction;
 }
 
+export interface DispatchOptions {
+  /**
+   * 最初の応答の後も続く処理を登録する。
+   * Workers では ExecutionContext.waitUntil、常駐サーバーでは Promise を追跡する関数を渡す。
+   * 省略時は追跡しない
+   */
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
+}
+
 export interface Disact {
   /**
    * view を描画して、送信するメッセージの JSON を作る。
    */
-  renderMessage<P extends object>(
+  readonly renderMessage: <P extends object>(
     view: ViewDefinition<P>,
     props: P,
     options?: RenderMessageOptions,
-  ): Promise<SerializedMessage>;
+  ) => Promise<SerializedMessage>;
   /**
-   * ボタンやセレクトメニューの interaction を処理し、応答を返す。
+   * ボタンやセレクトメニューの interaction を処理し、最初の応答を返す。
+   * 処理が deferAfterMs を超えた場合や handler で flush した場合は、残りの更新を webhook で送る。
    * disact が作った custom_id でなければ undefined を返す。
    */
-  dispatchComponent(
+  readonly dispatchComponent: (
     interaction: APIMessageComponentInteraction,
-  ): Promise<APIInteractionResponse | undefined>;
+    options?: DispatchOptions,
+  ) => Promise<APIInteractionResponse | undefined>;
 }
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
@@ -85,6 +103,10 @@ interface Persistence {
   readonly instanceId: string | undefined;
   readonly revision: number | null;
 }
+
+type Finalized =
+  | { readonly kind: "ok"; readonly message: SerializedMessage; readonly persistence: Persistence }
+  | { readonly kind: "conflict" };
 
 /**
  * disact のアプリケーションを作る。
@@ -131,7 +153,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     tree: readonly RenderedNode[],
     snapshot: ViewSnapshot,
     persistence: Persistence,
-  ): Promise<SerializedMessage | "conflict"> => {
+  ): Promise<Finalized> => {
     const inline = { kind: "inline", snapshot } as const;
     const fitsInline =
       encodeCustomId({
@@ -142,6 +164,7 @@ export const createDisact = (options: DisactOptions): Disact => {
       }) !== undefined;
 
     let payload: CustomIdData["payload"] = inline;
+    let next = persistence;
     if (!fitsInline) {
       if (options.store === undefined) {
         throw new DisactError(
@@ -151,11 +174,12 @@ export const createDisact = (options: DisactOptions): Disact => {
       }
       const instanceId = persistence.instanceId ?? randomId();
       const saved = await options.store.save(instanceId, snapshot, persistence.revision);
-      if (!saved) return "conflict";
+      if (!saved) return { kind: "conflict" };
       payload = { kind: "ref", instanceId };
+      next = { instanceId, revision: (persistence.revision ?? 0) + 1 };
     }
 
-    return serializeMessage(tree, {
+    const message = serializeMessage(tree, {
       customId: (node, event) => {
         const id = encodeCustomId({
           view: view.name,
@@ -169,6 +193,7 @@ export const createDisact = (options: DisactOptions): Disact => {
         return id;
       },
     });
+    return { kind: "ok", message, persistence: next };
   };
 
   /**
@@ -190,15 +215,66 @@ export const createDisact = (options: DisactOptions): Disact => {
   };
 
   /**
-   * 例外を onError に渡し、利用者向けのエラー応答を返す。
+   * component interaction を処理し、応答を responder に送る。
    */
-  const fail = (error: unknown): APIInteractionResponse => {
-    options.onError?.(error);
-    return ephemeral(messages.error);
+  const processComponent = async (
+    interaction: APIMessageComponentInteraction,
+    data: CustomIdData,
+    responder: Responder,
+  ): Promise<void> => {
+    const view = views.get(data.view);
+    if (view === undefined || view.version !== data.version) {
+      await responder.ephemeral(messages.expired);
+      return;
+    }
+    const restored = await restore(data);
+    if (restored === undefined) {
+      await responder.ephemeral(messages.expired);
+      return;
+    }
+    const { snapshot } = restored;
+    let persistence = restored.persistence;
+    const { renderer, root } = prepare(view, snapshot, interactionInfo(interaction));
+
+    /**
+     * 現在の state で描画し直してメッセージを更新する。競合したら false を返す。
+     */
+    const commit = async (): Promise<boolean> => {
+      const tree = await renderer.render(root);
+      const result = await finalize(
+        view,
+        tree,
+        { props: snapshot.props, state: renderer.snapshot() },
+        persistence,
+      );
+      if (result.kind === "conflict") {
+        await responder.ephemeral(messages.conflict);
+        return false;
+      }
+      persistence = result.persistence;
+      await responder.update(result.message);
+      return true;
+    };
+
+    const event = createComponentEvent(interaction, async () => {
+      await commit();
+    });
+    if (!isAllowed(view.access, event)) {
+      await responder.ephemeral(messages.forbidden);
+      return;
+    }
+
+    const target = findHandler(await renderer.render(root), data.handler);
+    if (target === undefined) {
+      await responder.ephemeral(messages.expired);
+      return;
+    }
+    await invokeHandler(target.node, target.event, event);
+    await commit();
   };
 
   return {
-    async renderMessage(view, props, renderOptions = {}) {
+    renderMessage: async (view, props, renderOptions = {}) => {
       const registered = views.get(view.name);
       if (registered !== view) {
         throw new TypeError(`createDisact の views に登録されていない view です: ${view.name}`);
@@ -211,48 +287,38 @@ export const createDisact = (options: DisactOptions): Disact => {
         interactionInfo(renderOptions.interaction),
       );
       const tree = await renderer.render(root);
-      const message = await finalize(
+      const result = await finalize(
         registered,
         tree,
         { props: snapshot.props, state: renderer.snapshot() },
         { instanceId: undefined, revision: null },
       );
-      if (message === "conflict") {
-        // 新しい instance ID での保存は競合しない
+      if (result.kind === "conflict") {
+        // 新しい instance ID での保存は、ID の衝突が無い限り競合しない
         throw new DisactError("state の保存が競合しました", []);
       }
-      return message;
+      return result.message;
     },
 
-    async dispatchComponent(interaction) {
+    dispatchComponent: async (interaction, dispatchOptions = {}) => {
       const data = decodeCustomId(interaction.data.custom_id);
       if (data === undefined) return undefined;
 
-      const view = views.get(data.view);
-      if (view === undefined || view.version !== data.version) return ephemeral(messages.expired);
-
-      try {
-        const restored = await restore(data);
-        if (restored === undefined) return ephemeral(messages.expired);
-        const { snapshot, persistence } = restored;
-
-        const event = createComponentEvent(interaction);
-        if (!isAllowed(view.access, event)) return ephemeral(messages.forbidden);
-
-        const { renderer, root } = prepare(view, snapshot, interactionInfo(interaction));
-        const target = findHandler(await renderer.render(root), data.handler);
-        if (target === undefined) return ephemeral(messages.expired);
-
-        await invokeHandler(target.node, target.event, event);
-
-        const tree = await renderer.render(root);
-        const state: StateSnapshot = renderer.snapshot();
-        const message = await finalize(view, tree, { props: snapshot.props, state }, persistence);
-        if (message === "conflict") return ephemeral(messages.conflict);
-        return { type: 7, data: message };
-      } catch (error) {
-        return fail(error);
-      }
+      const responder = createResponder(interaction, options.rest);
+      const timer = setTimeout(responder.defer, options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS);
+      const work = processComponent(interaction, data, responder)
+        .catch(async (error: unknown) => {
+          options.onError?.(error);
+          await responder.ephemeral(messages.error);
+        })
+        .catch((error: unknown) => {
+          // エラーの通知自体が失敗した場合（webhook の失敗など）
+          options.onError?.(error);
+          responder.defer();
+        })
+        .finally(() => clearTimeout(timer));
+      dispatchOptions.waitUntil?.(work);
+      return responder.initial;
     },
   };
 };
@@ -305,11 +371,4 @@ const invokeHandler = async (
   if (typeof handler !== "function") return;
   // handler の引数は host 定義の args が props の型に合わせて作る
   await (handler as (...args: readonly unknown[]) => unknown)(...hostEvent.args(event));
-};
-
-/**
- * 操作したユーザーにだけ見えるテキストの応答を作る。
- */
-const ephemeral = (content: string): APIInteractionResponse => {
-  return { type: 4, data: { content, flags: FLAG_EPHEMERAL, allowed_mentions: { parse: [] } } };
 };

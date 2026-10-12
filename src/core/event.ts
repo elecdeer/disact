@@ -18,6 +18,11 @@ export interface ComponentEvent {
   readonly channelId: string;
   /** 操作したユーザーのクライアントの言語 */
   readonly locale: string;
+  /**
+   * handler の途中で、その時点の state でメッセージを更新する（「処理中…」の表示など）。
+   * 最初の 1 回は interaction への応答になり、2 回目以降は webhook での編集になる
+   */
+  readonly flush: () => Promise<void>;
 }
 
 /** UserSelect で選ばれたユーザー */
@@ -40,6 +45,7 @@ export type SelectedChannel = APIInteractionDataResolvedChannel;
  */
 export const createComponentEvent = (
   interaction: APIMessageComponentInteraction,
+  flush: () => Promise<void>,
 ): ComponentEvent => {
   const member = interaction.member;
   const user = member?.user ?? interaction.user;
@@ -53,6 +59,7 @@ export const createComponentEvent = (
     guildId: interaction.guild_id,
     channelId: interaction.channel.id,
     locale: interaction.locale,
+    flush,
   };
 };
 
