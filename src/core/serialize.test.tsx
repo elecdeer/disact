@@ -29,16 +29,16 @@ import { serializeMessage } from "./serialize.ts";
 /**
  * テスト用に、位置とイベント名から custom_id を作る。
  */
-function pathCustomId(node: HostNode, event: string): string {
+const pathCustomId = (node: HostNode, event: string): string => {
   return `${node.path.map((segment) => segment.id).join("/")}#${event}`;
-}
+};
 
 /**
  * JSX を描画してメッセージの JSON にする。
  */
-async function toMessage(node: DisactNode) {
+const toMessage = async (node: DisactNode) => {
   return serializeMessage(await renderToTree(node), { customId: pathCustomId });
-}
+};
 
 describe("serializeMessage", () => {
   test("Components V2 のメッセージを組み立てる", async () => {
@@ -470,11 +470,11 @@ describe("serializeMessage", () => {
 /**
  * セレクトメニューの JSON から、検証したいフィールドだけを取り出す。
  */
-function pick(component: object): Record<string, unknown> {
+const pick = (component: object): Record<string, unknown> => {
   return Object.fromEntries(
     Object.entries(component).filter(
       ([key, value]) =>
         (key === "default_values" || key === "channel_types") && value !== undefined,
     ),
   );
-}
+};

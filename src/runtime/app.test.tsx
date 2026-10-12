@@ -35,12 +35,12 @@ const Counter = defineView("counter", (props: { label: string }) => {
 /**
  * メッセージ内の最初のボタンの custom_id を読み取る。
  */
-function firstCustomId(message: { components: readonly unknown[] }): string {
+const firstCustomId = (message: { components: readonly unknown[] }): string => {
   const json = JSON.stringify(message.components);
   const match = /"custom_id":"([^"]+)"/.exec(json);
   if (match?.[1] === undefined) throw new Error("custom_id が見つかりません");
   return match[1];
-}
+};
 
 describe("createDisact", () => {
   describe("dispatchComponent", () => {

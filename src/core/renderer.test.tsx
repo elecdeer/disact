@@ -9,7 +9,7 @@ import { renderToTree } from "./renderer.ts";
 /**
  * 描画結果を、検証しやすい「名前・位置・子」の形に変換する。
  */
-function outline(nodes: readonly RenderedNode[]): unknown[] {
+const outline = (nodes: readonly RenderedNode[]): unknown[] => {
   return nodes.map((node) =>
     node.kind === "text"
       ? { text: node.value, markdown: node.markdown }
@@ -26,18 +26,18 @@ function outline(nodes: readonly RenderedNode[]): unknown[] {
             : {}),
         },
   );
-}
+};
 
 describe("renderToTree", () => {
   test("関数コンポーネントと Fragment を展開して host 要素だけのツリーにする", async () => {
-    function Greeting(props: { name: string }) {
+    const Greeting = (props: { name: string }) => {
       return (
         <>
           <TextDisplay>こんにちは {props.name}</TextDisplay>
           <TextDisplay>{mdText`**ようこそ**`}</TextDisplay>
         </>
       );
-    }
+    };
 
     const tree = await renderToTree(<Greeting name="太郎" />);
 
@@ -59,14 +59,14 @@ describe("renderToTree", () => {
   });
 
   test("条件付き描画で要素が消えても、後ろの兄弟の位置は変わらない", async () => {
-    function Panel(props: { showHeader: boolean }) {
+    const Panel = (props: { showHeader: boolean }) => {
       return (
         <>
           {props.showHeader && <TextDisplay>header</TextDisplay>}
           <Button>ok</Button>
         </>
       );
-    }
+    };
 
     const paths = await Promise.all(
       [true, false].map(async (showHeader) =>
@@ -144,10 +144,10 @@ describe("renderToTree", () => {
   });
 
   test("非同期コンポーネントを await して描画する", async () => {
-    async function Async(): Promise<DisactNode> {
+    const Async = async (): Promise<DisactNode> => {
       await Promise.resolve();
       return <TextDisplay>async</TextDisplay>;
-    }
+    };
 
     const tree = await renderToTree(<Async />);
 

@@ -5,9 +5,9 @@ import type { NodePath } from "./host.ts";
  *
  * @example "Container > ActionRow[1] > Button[k:ok]"
  */
-export function formatPath(path: NodePath): string {
+export const formatPath = (path: NodePath): string => {
   return path.map((segment) => `${segment.name}[${segment.id}]`).join(" > ");
-}
+};
 
 /**
  * 描画やシリアライズの失敗。どの要素で起きたかを path に持つ。

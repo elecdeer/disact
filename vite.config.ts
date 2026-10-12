@@ -22,6 +22,10 @@ export default defineConfig({
       typeAware: true,
       typeCheck: true,
     },
+    rules: {
+      // 関数は const とアロー関数で書く
+      "func-style": ["error", "expression", { overrides: { namedExports: "expression" } }],
+    },
   },
   fmt: {},
 });

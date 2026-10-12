@@ -47,11 +47,11 @@ let currentFiber: Fiber | null = null;
  * コンポーネント関数を呼び出す。
  * 同期的に実行される部分（最初の await まで）だけ hook を使えるようにする。
  */
-export function callComponent(
+export const callComponent = (
   fiber: Fiber,
   component: FunctionComponent<object>,
   props: object,
-): DisactNode | Promise<DisactNode> {
+): DisactNode | Promise<DisactNode> => {
   fiber.cursor = 0;
   currentFiber = fiber;
   try {
@@ -59,12 +59,12 @@ export function callComponent(
   } finally {
     currentFiber = null;
   }
-}
+};
 
 /**
  * 描画中のコンポーネントを返す。描画中でなければエラーにする。
  */
-function useFiber(hookName: string): Fiber {
+const useFiber = (hookName: string): Fiber => {
   if (currentFiber === null) {
     throw new DisactError(
       `${hookName} はコンポーネントの中で、最初の await より前に呼んでください`,
@@ -72,16 +72,16 @@ function useFiber(hookName: string): Fiber {
     );
   }
   return currentFiber;
-}
+};
 
 /**
  * 次の hook の slot を取り出す。前回の描画と hook の種類が違えばエラーにする。
  */
-function nextSlot<K extends HookSlot["kind"]>(
+const nextSlot = <K extends HookSlot["kind"]>(
   fiber: Fiber,
   kind: K,
   create: (index: number) => Extract<HookSlot, { kind: K }>,
-): Extract<HookSlot, { kind: K }> {
+): Extract<HookSlot, { kind: K }> => {
   const index = fiber.cursor;
   fiber.cursor += 1;
   const slot = fiber.slots[index];
@@ -98,20 +98,20 @@ function nextSlot<K extends HookSlot["kind"]>(
   }
   // kind が一致することを上で確かめている
   return slot as Extract<HookSlot, { kind: K }>;
-}
+};
 
 /**
  * interaction をまたいで保存される state。値は JSON として保存できるものに限る。
  */
 // T に JsonValue の制約を付けると useState(0) が 0 型に推論されてしまうため、
 // T は制約なしで推論させ、JSON かどうかは残りの引数の型で検査する
-export function useState<T>(
+export const useState = <T>(
   initial: T | (() => T),
   ..._json: RequireJson<
     T,
     "useState の値は JSON として保存できる値（文字列・数値・真偽値・null・配列・オブジェクト）にしてください"
   >
-): [T, SetState<T>] {
+): [T, SetState<T>] => {
   const fiber = useFiber("useState");
   const slot = nextSlot(fiber, "state", (index) => {
     // 以下の型アサーションは、RequireJson<T> により T が JSON の値に限られることに基づく
@@ -128,12 +128,12 @@ export function useState<T>(
   });
   // slot には同じ位置の useState<T> が作った値と setter か、同じ位置で保存した値だけが入る
   return [slot.value as T, slot.setState as SetState<T>];
-}
+};
 
 /**
  * deps が変わらない間、計算結果を使い回す。保存はされず、interaction ごとに計算し直す。
  */
-export function useMemo<T>(factory: () => T, deps?: readonly unknown[]): T {
+export const useMemo = <T>(factory: () => T, deps?: readonly unknown[]): T => {
   const fiber = useFiber("useMemo");
   let fresh = false;
   const slot = nextSlot(fiber, "memo", () => {
@@ -146,15 +146,18 @@ export function useMemo<T>(factory: () => T, deps?: readonly unknown[]): T {
   }
   // slot には同じ位置の useMemo<T> が作った値だけが入る
   return slot.value as T;
-}
+};
 
 /**
  * deps が同じかどうかを判定する。deps を省略した場合は毎回違うものとして扱う。
  */
-function sameDeps(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
+const sameDeps = (
+  a: readonly unknown[] | undefined,
+  b: readonly unknown[] | undefined,
+): boolean => {
   if (a === undefined || b === undefined || a.length !== b.length) return false;
   return a.every((value, i) => Object.is(value, b[i]));
-}
+};
 
 // ---------------------------------------------------------------- Context
 
@@ -169,28 +172,28 @@ const providers = new WeakMap<FunctionComponent<never>, object>();
 /**
  * Context を作る。
  */
-export function createContext<T>(defaultValue: T): Context<T> {
+export const createContext = <T>(defaultValue: T): Context<T> => {
   const Provider = (props: { readonly value: T; readonly children?: DisactNode }): DisactNode =>
     props.children;
   Object.defineProperty(Provider, "name", { value: "Context.Provider" });
   const context: Context<T> = { defaultValue, Provider };
   providers.set(Provider, context);
   return context;
-}
+};
 
 /**
  * コンポーネントが Context の Provider なら、その Context を返す。
  */
-export function getProviderContext(type: FunctionComponent<never>): object | undefined {
+export const getProviderContext = (type: FunctionComponent<never>): object | undefined => {
   return providers.get(type);
-}
+};
 
 /**
  * 一番近い Provider の値を読む。Provider が無ければ既定値を返す。
  */
-export function useContext<T>(context: Context<T>): T {
+export const useContext = <T>(context: Context<T>): T => {
   const fiber = useFiber("useContext");
   if (!fiber.contexts.has(context)) return context.defaultValue;
   // 値は Context<T> の Provider が value として渡したもの
   return fiber.contexts.get(context) as T;
-}
+};

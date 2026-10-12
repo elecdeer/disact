@@ -24,27 +24,27 @@ const LINE_START_ORDERED = /^(\s*\d+)\./gm;
  * Discord の Markdown として解釈されないよう、文字列をエスケープする。
  * Discord はバックスラッシュの後ろの英数字以外の文字を文字どおりに表示する。
  */
-export function escapeMarkdown(text: string): string {
+export const escapeMarkdown = (text: string): string => {
   return text
     .replace(INLINE_SPECIAL, "\\$&")
     .replace(LINE_START_SPECIAL, "$1\\$2")
     .replace(LINE_START_ORDERED, "$1\\.");
-}
+};
 
 /**
  * 値が MarkdownString かどうかを判定する。
  */
-export function isMarkdown(value: unknown): value is MarkdownString {
+export const isMarkdown = (value: unknown): value is MarkdownString => {
   return typeof value === "object" && value !== null && MARKDOWN in value;
-}
+};
 
 /**
  * 文字列をエスケープせずに Markdown として扱う。
  * ユーザー入力など信頼できない文字列には使わないこと。
  */
-export function rawMarkdown(text: string): MarkdownString {
+export const rawMarkdown = (text: string): MarkdownString => {
   return { [MARKDOWN]: true, value: text };
-}
+};
 
 /**
  * Markdown を書くためのタグ付きテンプレート。
@@ -52,14 +52,14 @@ export function rawMarkdown(text: string): MarkdownString {
  *
  * @example mdText`**${user.name}** さんが参加しました`
  */
-export function mdText(
+export const mdText = (
   strings: TemplateStringsArray,
   ...values: readonly MarkdownInterpolation[]
-): MarkdownString {
+): MarkdownString => {
   let result = strings[0] ?? "";
   values.forEach((value, i) => {
     result += isMarkdown(value) ? value.value : escapeMarkdown(String(value));
     result += strings[i + 1] ?? "";
   });
   return rawMarkdown(result);
-}
+};

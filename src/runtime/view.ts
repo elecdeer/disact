@@ -37,14 +37,14 @@ export interface ViewDefinition<P extends object> {
  * @example
  * export const Counter = defineView("counter", (props: { initial: number }) => { ... });
  */
-export function defineView<P extends object>(
+export const defineView = <P extends object>(
   options: string | ViewOptions,
   component: FunctionComponent<P>,
   ..._json: RequireJson<
     P,
     "view の props は JSON として保存できる値（文字列・数値・真偽値・null・配列・オブジェクト）にしてください"
   >
-): ViewDefinition<P> {
+): ViewDefinition<P> => {
   const {
     name,
     version = "0",
@@ -52,4 +52,4 @@ export function defineView<P extends object>(
   } = typeof options === "string" ? { name: options } : options;
   assertViewIdentity(name, version);
   return { name, version, access, component };
-}
+};

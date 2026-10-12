@@ -24,7 +24,7 @@ export const InteractionContext = createContext<InteractionInfo>(EMPTY_INFO);
 /**
  * interaction から InteractionInfo を作る。
  */
-export function interactionInfo(interaction: APIInteraction | undefined): InteractionInfo {
+export const interactionInfo = (interaction: APIInteraction | undefined): InteractionInfo => {
   if (interaction === undefined) return EMPTY_INFO;
   return {
     interaction,
@@ -33,11 +33,11 @@ export function interactionInfo(interaction: APIInteraction | undefined): Intera
     channelId: interaction.channel?.id,
     locale: "locale" in interaction ? interaction.locale : undefined,
   };
-}
+};
 
 /**
  * 描画のきっかけになった interaction の情報を読む。
  */
-export function useInteraction(): InteractionInfo {
+export const useInteraction = (): InteractionInfo => {
   return useContext(InteractionContext);
-}
+};

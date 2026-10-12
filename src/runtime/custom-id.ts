@@ -32,14 +32,14 @@ export interface CustomIdData {
  * handler の位置とイベント名から、custom_id に入れる短い識別子を作る。
  * 位置の長さ（key の長さなど）によらず固定長になる。
  */
-export function handlerId(path: NodePath, event: string): string {
+export const handlerId = (path: NodePath, event: string): string => {
   return shortHash(`${path.map((segment) => segment.id).join("/")}#${event}`);
-}
+};
 
 /**
  * view の名前とバージョンが custom_id に使える形式か確かめる。
  */
-export function assertViewIdentity(view: string, version: string): void {
+export const assertViewIdentity = (view: string, version: string): void => {
   if (!VIEW_NAME_PATTERN.test(view)) {
     throw new TypeError(`view の名前は英数字・_・- の 1〜32 文字にしてください: ${view}`);
   }
@@ -48,31 +48,31 @@ export function assertViewIdentity(view: string, version: string): void {
       `view のバージョンは英数字・_・.・- の 1〜16 文字にしてください: ${version}`,
     );
   }
-}
+};
 
 /**
  * snapshot を custom_id に埋め込む文字列にする。
  */
-export function encodeSnapshot(snapshot: ViewSnapshot): string {
+export const encodeSnapshot = (snapshot: ViewSnapshot): string => {
   return encodeBase64Url(JSON.stringify([snapshot.props, snapshot.state]));
-}
+};
 
 /**
  * custom_id を組み立てる。100 文字を超える場合は undefined を返す。
  */
-export function encodeCustomId(data: CustomIdData): string | undefined {
+export const encodeCustomId = (data: CustomIdData): string | undefined => {
   const payload =
     data.payload.kind === "inline"
       ? `i${SEPARATOR}${encodeSnapshot(data.payload.snapshot)}`
       : `r${SEPARATOR}${data.payload.instanceId}`;
   const id = [SCHEMA, data.view, data.version, data.handler, payload].join(SEPARATOR);
   return id.length <= MAX_CUSTOM_ID_LENGTH ? id : undefined;
-}
+};
 
 /**
  * custom_id を読み取る。disact が作ったものでなければ undefined を返す。
  */
-export function decodeCustomId(customId: string): CustomIdData | undefined {
+export const decodeCustomId = (customId: string): CustomIdData | undefined => {
   const parts = customId.split(SEPARATOR);
   if (parts.length !== 6) return undefined;
   const [schema, view, version, handler, kind, data] = parts;
@@ -98,12 +98,12 @@ export function decodeCustomId(customId: string): CustomIdData | undefined {
     return { view, version, handler, payload: { kind: "inline", snapshot } };
   }
   return undefined;
-}
+};
 
 /**
  * custom_id に埋め込んだ snapshot を読み取る。形式が不正なら undefined を返す。
  */
-function decodeSnapshot(encoded: string): ViewSnapshot | undefined {
+const decodeSnapshot = (encoded: string): ViewSnapshot | undefined => {
   const json = decodeBase64Url(encoded);
   if (json === undefined) return undefined;
   let parsed: unknown;
@@ -117,12 +117,12 @@ function decodeSnapshot(encoded: string): ViewSnapshot | undefined {
   if (!isStateSnapshot(state)) return undefined;
   // JSON.parse の結果なので、props は JSON の値
   return { props: props as JsonValue, state };
-}
+};
 
 /**
  * 値が StateSnapshot の形をしているか確かめる。
  */
-function isStateSnapshot(value: unknown): value is StateSnapshot {
+const isStateSnapshot = (value: unknown): value is StateSnapshot => {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -131,4 +131,4 @@ function isStateSnapshot(value: unknown): value is StateSnapshot {
       (states) => typeof states === "object" && states !== null && !Array.isArray(states),
     )
   );
-}
+};

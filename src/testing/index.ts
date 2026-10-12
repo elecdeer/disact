@@ -42,9 +42,9 @@ export interface ComponentInteractionInit {
 /**
  * テスト用に、ボタンやセレクトメニューの interaction を組み立てる。
  */
-export function createComponentInteraction(
+export const createComponentInteraction = (
   init: ComponentInteractionInit,
-): APIMessageComponentInteraction {
+): APIMessageComponentInteraction => {
   const user = init.user ?? TEST_USER;
   const channel = { id: "200000000000000001", type: 0 } as const;
   const message: APIMessage = {
@@ -121,7 +121,7 @@ export function createComponentInteraction(
           permissions: "0",
         },
       };
-}
+};
 
 /** createTestSession の操作の結果 */
 export interface InteractionResult {
@@ -160,12 +160,12 @@ export interface TestSession {
 /**
  * view を描画してテスト用のセッションを始める。
  */
-export async function createTestSession<P extends object>(
+export const createTestSession = async <P extends object>(
   app: Disact,
   view: ViewDefinition<P>,
   props: P,
   options: TestSessionOptions = {},
-): Promise<TestSession> {
+): Promise<TestSession> => {
   let message = await app.renderMessage(view, props, options);
   const invoker =
     options.invoker === null ? undefined : (options.invoker ?? options.user ?? TEST_USER);
@@ -230,7 +230,7 @@ export async function createTestSession<P extends object>(
       return result;
     },
   };
-}
+};
 
 type AnyComponent =
   | APIMessageTopLevelComponent
@@ -239,10 +239,10 @@ type AnyComponent =
 /**
  * メッセージのコンポーネントを深さ優先でたどり、pick が値を返した最初のものを返す。
  */
-function findComponent<T>(
+const findComponent = <T>(
   components: readonly unknown[],
   pick: (component: AnyComponent) => T | undefined,
-): T | undefined {
+): T | undefined => {
   for (const component of components) {
     if (!isComponent(component)) continue;
     const picked = pick(component);
@@ -256,13 +256,13 @@ function findComponent<T>(
     if (found !== undefined) return found;
   }
   return undefined;
-}
+};
 
 /**
  * 値がコンポーネントの JSON かどうかを判定する。
  */
-function isComponent(value: unknown): value is AnyComponent {
+const isComponent = (value: unknown): value is AnyComponent => {
   return (
     typeof value === "object" && value !== null && "type" in value && typeof value.type === "number"
   );
-}
+};

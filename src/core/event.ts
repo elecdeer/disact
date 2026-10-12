@@ -38,7 +38,9 @@ export type SelectedChannel = APIInteractionDataResolvedChannel;
 /**
  * interaction から handler に渡す ComponentEvent を作る。
  */
-export function createComponentEvent(interaction: APIMessageComponentInteraction): ComponentEvent {
+export const createComponentEvent = (
+  interaction: APIMessageComponentInteraction,
+): ComponentEvent => {
   const member = interaction.member;
   const user = member?.user ?? interaction.user;
   if (user === undefined) {
@@ -52,19 +54,19 @@ export function createComponentEvent(interaction: APIMessageComponentInteraction
     channelId: interaction.channel.id,
     locale: interaction.locale,
   };
-}
+};
 
 /**
  * セレクトメニューで選ばれた値（ID や文字列）を取り出す。
  */
-export function selectedValues(interaction: APIMessageComponentInteraction): readonly string[] {
+export const selectedValues = (interaction: APIMessageComponentInteraction): readonly string[] => {
   return "values" in interaction.data ? interaction.data.values : [];
-}
+};
 
 /**
  * UserSelect で選ばれたユーザーを、解決済みの情報つきで取り出す。
  */
-export function selectedUsers(interaction: APIMessageComponentInteraction): SelectedUser[] {
+export const selectedUsers = (interaction: APIMessageComponentInteraction): SelectedUser[] => {
   const resolved = "resolved" in interaction.data ? interaction.data.resolved : undefined;
   const users = resolved !== undefined && "users" in resolved ? resolved.users : undefined;
   const members = resolved !== undefined && "members" in resolved ? resolved.members : undefined;
@@ -72,26 +74,26 @@ export function selectedUsers(interaction: APIMessageComponentInteraction): Sele
     const user = users?.[id];
     return user === undefined ? [] : [{ user, member: members?.[id] }];
   });
-}
+};
 
 /**
  * RoleSelect で選ばれたロールを取り出す。
  */
-export function selectedRoles(interaction: APIMessageComponentInteraction): SelectedRole[] {
+export const selectedRoles = (interaction: APIMessageComponentInteraction): SelectedRole[] => {
   const resolved = "resolved" in interaction.data ? interaction.data.resolved : undefined;
   const roles = resolved !== undefined && "roles" in resolved ? resolved.roles : undefined;
   return selectedValues(interaction).flatMap((id) => {
     const role = roles?.[id];
     return role === undefined ? [] : [role];
   });
-}
+};
 
 /**
  * MentionableSelect で選ばれたユーザーとロールを取り出す。
  */
-export function selectedMentionables(
+export const selectedMentionables = (
   interaction: APIMessageComponentInteraction,
-): SelectedMentionable[] {
+): SelectedMentionable[] => {
   const users = new Map(selectedUsers(interaction).map((selected) => [selected.user.id, selected]));
   const roles = new Map(selectedRoles(interaction).map((role) => [role.id, role]));
   return selectedValues(interaction).flatMap((id): SelectedMentionable[] => {
@@ -100,16 +102,18 @@ export function selectedMentionables(
     const role = roles.get(id);
     return role === undefined ? [] : [{ type: "role", role }];
   });
-}
+};
 
 /**
  * ChannelSelect で選ばれたチャンネルを取り出す。
  */
-export function selectedChannels(interaction: APIMessageComponentInteraction): SelectedChannel[] {
+export const selectedChannels = (
+  interaction: APIMessageComponentInteraction,
+): SelectedChannel[] => {
   const resolved = "resolved" in interaction.data ? interaction.data.resolved : undefined;
   const channels = resolved !== undefined && "channels" in resolved ? resolved.channels : undefined;
   return selectedValues(interaction).flatMap((id) => {
     const channel = channels?.[id];
     return channel === undefined ? [] : [channel];
   });
-}
+};

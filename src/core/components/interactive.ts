@@ -315,7 +315,11 @@ export const ChannelSelect = createHost<ChannelSelectProps, APIChannelSelectComp
 /**
  * セレクトメニュー共通の props を検証する。
  */
-function checkSelectBase(context: SerializeContext, node: HostNode, props: SelectBaseProps): void {
+const checkSelectBase = (
+  context: SerializeContext,
+  node: HostNode,
+  props: SelectBaseProps,
+): void => {
   checkMaxLength(context, node, "placeholder", props.placeholder, MAX_PLACEHOLDER);
   checkIntegerRange(context, node, "minValues", props.minValues, 0, MAX_SELECT_VALUES);
   checkIntegerRange(context, node, "maxValues", props.maxValues, 1, MAX_SELECT_VALUES);
@@ -324,45 +328,45 @@ function checkSelectBase(context: SerializeContext, node: HostNode, props: Selec
   if (min > max) {
     context.fail(node, `minValues（${min}）が maxValues（${max}）を超えています`);
   }
-}
+};
 
 /**
  * セレクトメニュー共通のフィールドを作る。
  */
-function selectBaseFields(props: SelectBaseProps) {
+const selectBaseFields = (props: SelectBaseProps) => {
   return {
     placeholder: props.placeholder,
     min_values: props.minValues,
     max_values: props.maxValues,
     disabled: props.disabled,
   };
-}
+};
 
 /**
  * 選択中の値を default_values にする。選択数の上限も確かめる。
  */
-function defaultValues<T, D extends APISelectMenuDefaultValue<SelectMenuDefaultValueType>>(
+const defaultValues = <T, D extends APISelectMenuDefaultValue<SelectMenuDefaultValueType>>(
   context: SerializeContext,
   node: HostNode,
   props: SelectBaseProps,
   value: readonly T[] | undefined,
   toDefault: (value: T) => D,
-): D[] | undefined {
+): D[] | undefined => {
   if (value === undefined || value.length === 0) return undefined;
   const max = props.maxValues ?? 1;
   if (value.length > max) {
     context.fail(node, `選択中の値（${value.length} 個）が maxValues（${max}）を超えています`);
   }
   return value.map(toDefault);
-}
+};
 
 /**
  * default_values の type を作る。
  */
-function defaultValueType<T extends `${SelectMenuDefaultValueType}`>(
+const defaultValueType = <T extends `${SelectMenuDefaultValueType}`>(
   type: T,
-): Extract<SelectMenuDefaultValueType, T> {
+): Extract<SelectMenuDefaultValueType, T> => {
   // string enum の実体を import すると discord-api-types 全体がバンドルされるため、
   // 値が同じ文字列リテラルを enum 型として扱う
   return type as Extract<SelectMenuDefaultValueType, T>;
-}
+};

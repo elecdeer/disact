@@ -277,32 +277,32 @@ export class Renderer {
 /**
  * 描画して、host 要素と文字列だけのツリーを返す。state を引き継がない単発の描画用。
  */
-export async function renderToTree(
+export const renderToTree = async (
   root: unknown,
   options?: RendererOptions,
-): Promise<RenderedNode[]> {
+): Promise<RenderedNode[]> => {
   return new Renderer(options).render(root);
-}
+};
 
 /**
  * props の値を取り出す。
  */
-function propOf(element: DisactElement, name: string): unknown {
+const propOf = (element: DisactElement, name: string): unknown => {
   return name in element.props ? Reflect.get(element.props, name) : undefined;
-}
+};
 
 /**
  * エラーメッセージ用のコンポーネント名を返す。
  */
-function componentName(element: DisactElement): string {
+const componentName = (element: DisactElement): string => {
   return getHostDefinition(element.type)?.name ?? (element.type.name || "Anonymous");
-}
+};
 
 /**
  * エラーメッセージ用に値の種類を表す。
  */
-function describe(value: unknown): string {
+const describe = (value: unknown): string => {
   if (typeof value === "function") return "関数";
   if (typeof value === "symbol") return "symbol";
   return Object.prototype.toString.call(value);
-}
+};

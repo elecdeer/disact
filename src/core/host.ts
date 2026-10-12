@@ -108,20 +108,20 @@ const hostDefinitions = new WeakMap<FunctionComponent<never>, HostDefinition<unk
 /**
  * host コンポーネントを定義する。
  */
-export function createHost<P extends object, Out>(
+export const createHost = <P extends object, Out>(
   definition: HostDefinition<P, Out>,
-): HostComponent<P, Out> {
+): HostComponent<P, Out> => {
   const component = (props: P): DisactElement => createElement(component, props, null);
   Object.defineProperty(component, "name", { value: definition.name });
   hostDefinitions.set(component, definition);
   return component;
-}
+};
 
 /**
  * コンポーネントが host なら、その定義を返す。
  */
-export function getHostDefinition(
+export const getHostDefinition = (
   type: FunctionComponent<never>,
-): HostDefinition<unknown, unknown> | undefined {
+): HostDefinition<unknown, unknown> | undefined => {
   return hostDefinitions.get(type);
-}
+};

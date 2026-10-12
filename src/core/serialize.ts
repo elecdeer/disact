@@ -28,10 +28,10 @@ export interface SerializeOptions {
  * 描画結果のツリーを、Discord に送るメッセージの JSON にする。
  * ルートが `<Message>` でなければ、既定の設定の `<Message>` で包んだものとして扱う。
  */
-export function serializeMessage(
+export const serializeMessage = (
   tree: readonly RenderedNode[],
   options: SerializeOptions,
-): SerializedMessage {
+): SerializedMessage => {
   const messageDefinition = definitionOf(Message);
   const [first] = tree;
   const root: HostNode =
@@ -57,32 +57,32 @@ export function serializeMessage(
     );
   }
   return message;
-}
+};
 
 /**
  * host コンポーネントの定義を取り出す。
  */
-function definitionOf<P, Out>(component: HostComponent<P, Out>): HostDefinition<P, Out> {
+const definitionOf = <P, Out>(component: HostComponent<P, Out>): HostDefinition<P, Out> => {
   const definition = getHostDefinition(component);
   if (definition === undefined) {
     throw new TypeError(`${component.name} は host コンポーネントではありません`);
   }
   // 定義は createHost で component と対にして登録したものなので、型も対応している
   return definition as HostDefinition<P, Out>;
-}
+};
 
 /**
  * 許可する host コンポーネントの一覧を、出力型つきの定義の一覧にする。
  */
-function definitionsOf<C extends readonly AnyHostComponent[]>(
+const definitionsOf = <C extends readonly AnyHostComponent[]>(
   allowed: C,
-): HostDefinition<never, HostOutput<C[number]>>[] {
+): HostDefinition<never, HostOutput<C[number]>>[] => {
   // 各定義の出力型は C の要素の出力型のいずれかなので、union として扱える
   return allowed.map((component) => definitionOf(component)) as HostDefinition<
     never,
     HostOutput<C[number]>
   >[];
-}
+};
 
 /**
  * SerializeContext の実装。
@@ -202,7 +202,7 @@ class Serializer implements SerializeContext {
  * JSON 上のコンポーネントの数を、入れ子も含めて数える。
  * <Raw> で差し込んだ JSON も数えられるよう、出力側で数える。
  */
-function countComponents(components: readonly unknown[]): number {
+const countComponents = (components: readonly unknown[]): number => {
   let count = 0;
   for (const component of components) {
     if (typeof component !== "object" || component === null) continue;
@@ -215,4 +215,4 @@ function countComponents(components: readonly unknown[]): number {
     }
   }
   return count;
-}
+};

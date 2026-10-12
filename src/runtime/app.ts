@@ -89,7 +89,7 @@ interface Persistence {
 /**
  * disact のアプリケーションを作る。
  */
-export function createDisact(options: DisactOptions): Disact {
+export const createDisact = (options: DisactOptions): Disact => {
   const views = new Map<string, ViewDefinition<never>>();
   for (const view of options.views) {
     if (views.has(view.name)) {
@@ -102,11 +102,11 @@ export function createDisact(options: DisactOptions): Disact {
   /**
    * view を描画できる状態の Renderer とルート要素を用意する。
    */
-  function prepare(
+  const prepare = (
     view: ViewDefinition<never>,
     snapshot: ViewSnapshot,
     info: InteractionInfo,
-  ): { renderer: Renderer; root: DisactElement } {
+  ): { renderer: Renderer; root: DisactElement } => {
     const renderer = new Renderer({
       state: snapshot.state,
       dev: options.dev,
@@ -121,17 +121,17 @@ export function createDisact(options: DisactOptions): Disact {
       null,
     );
     return { renderer, root };
-  }
+  };
 
   /**
    * 描画結果をメッセージの JSON にする。state が custom_id に収まらなければ store に保存する。
    */
-  async function finalize(
+  const finalize = async (
     view: ViewDefinition<never>,
     tree: readonly RenderedNode[],
     snapshot: ViewSnapshot,
     persistence: Persistence,
-  ): Promise<SerializedMessage | "conflict"> {
+  ): Promise<SerializedMessage | "conflict"> => {
     const inline = { kind: "inline", snapshot } as const;
     const fitsInline =
       encodeCustomId({
@@ -169,14 +169,14 @@ export function createDisact(options: DisactOptions): Disact {
         return id;
       },
     });
-  }
+  };
 
   /**
    * 保存されている view の状態を取り出す。見つからなければ undefined を返す。
    */
-  async function restore(
+  const restore = async (
     data: CustomIdData,
-  ): Promise<{ snapshot: ViewSnapshot; persistence: Persistence } | undefined> {
+  ): Promise<{ snapshot: ViewSnapshot; persistence: Persistence } | undefined> => {
     if (data.payload.kind === "inline") {
       return {
         snapshot: data.payload.snapshot,
@@ -187,15 +187,15 @@ export function createDisact(options: DisactOptions): Disact {
     const stored = await options.store?.load(instanceId);
     if (stored === undefined) return undefined;
     return { snapshot: stored.snapshot, persistence: { instanceId, revision: stored.revision } };
-  }
+  };
 
   /**
    * 例外を onError に渡し、利用者向けのエラー応答を返す。
    */
-  function fail(error: unknown): APIInteractionResponse {
+  const fail = (error: unknown): APIInteractionResponse => {
     options.onError?.(error);
     return ephemeral(messages.error);
-  }
+  };
 
   return {
     async renderMessage(view, props, renderOptions = {}) {
@@ -255,26 +255,26 @@ export function createDisact(options: DisactOptions): Disact {
       }
     },
   };
-}
+};
 
 /**
  * 操作したユーザーが view を操作できるか判定する。
  */
-function isAllowed(access: ViewAccess, event: ComponentEvent): boolean {
+const isAllowed = (access: ViewAccess, event: ComponentEvent): boolean => {
   if (access === "anyone") return true;
   if (typeof access === "function") return access(event);
   // コマンドへの応答でないメッセージには実行者がいないので、誰でも操作できる
   const invoker = event.interaction.message.interaction_metadata?.user.id;
   return invoker === undefined || invoker === event.user.id;
-}
+};
 
 /**
  * 描画結果から、custom_id の handler に対応する host 要素とイベントを探す。
  */
-function findHandler(
+const findHandler = (
   nodes: readonly RenderedNode[],
   handler: string,
-): { node: HostNode; event: HostEvent } | undefined {
+): { node: HostNode; event: HostEvent } | undefined => {
   for (const node of nodes) {
     if (node.kind !== "host") continue;
     for (const [name, event] of Object.entries(node.definition.events ?? {})) {
@@ -289,27 +289,27 @@ function findHandler(
     if (found !== undefined) return found;
   }
   return undefined;
-}
+};
 
 /**
  * host 要素の handler を呼び出す。handler が指定されていなければ何もしない。
  */
-async function invokeHandler(
+const invokeHandler = async (
   node: HostNode,
   hostEvent: HostEvent,
   event: ComponentEvent,
-): Promise<void> {
+): Promise<void> => {
   const props = node.props;
   if (typeof props !== "object" || props === null) return;
   const handler: unknown = Reflect.get(props, hostEvent.prop);
   if (typeof handler !== "function") return;
   // handler の引数は host 定義の args が props の型に合わせて作る
   await (handler as (...args: readonly unknown[]) => unknown)(...hostEvent.args(event));
-}
+};
 
 /**
  * 操作したユーザーにだけ見えるテキストの応答を作る。
  */
-function ephemeral(content: string): APIInteractionResponse {
+const ephemeral = (content: string): APIInteractionResponse => {
   return { type: 4, data: { content, flags: FLAG_EPHEMERAL, allowed_mentions: { parse: [] } } };
-}
+};

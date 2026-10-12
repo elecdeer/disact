@@ -8,22 +8,22 @@ import { Renderer, renderToTree } from "./renderer.ts";
 /**
  * 描画結果の文字列を連結して取り出す。
  */
-function texts(nodes: readonly RenderedNode[]): string[] {
+const texts = (nodes: readonly RenderedNode[]): string[] => {
   return nodes.flatMap((node) =>
     node.kind === "text" ? [node.value] : [node.children.map((c) => texts([c]).join("")).join("")],
   );
-}
+};
 
 describe("useState", () => {
   test("handler で積んだ更新は、次の描画でまとめて適用される", async () => {
     let setCount: SetState<number> = () => {};
     const render = vi.fn();
-    function Counter() {
+    const Counter = () => {
       const [count, set] = useState(0);
       setCount = set;
       render(count);
       return <TextDisplay>{count}</TextDisplay>;
-    }
+    };
     const renderer = new Renderer();
     await renderer.render(<Counter />);
 
@@ -41,7 +41,7 @@ describe("useState", () => {
 
   test("snapshot で保存した state を、別の Renderer で復元できる", async () => {
     let setCount: SetState<number> = () => {};
-    function Counter() {
+    const Counter = () => {
       const [count, set] = useState(() => 0);
       const [label] = useState("count");
       setCount = set;
@@ -50,7 +50,7 @@ describe("useState", () => {
           {label}: {count}
         </TextDisplay>
       );
-    }
+    };
     const first = new Renderer();
     await first.render(<Counter />);
     setCount(5);
@@ -67,14 +67,14 @@ describe("useState", () => {
 
   test("アンマウントされたコンポーネントの state は捨て、再びマウントしたら初期値から始まる", async () => {
     let setCount: SetState<number> = () => {};
-    function Counter() {
+    const Counter = () => {
       const [count, set] = useState(0);
       setCount = set;
       return <TextDisplay>{count}</TextDisplay>;
-    }
-    function App(props: { show: boolean }) {
+    };
+    const App = (props: { show: boolean }) => {
       return props.show ? <Counter /> : null;
-    }
+    };
     const renderer = new Renderer({ state: { "0/0": { "0": 7 } } });
     await renderer.render(<App show />);
     setCount(8);
@@ -91,14 +91,14 @@ describe("useState", () => {
   });
 
   test("同じ位置でもコンポーネントが変わったら state を引き継がない", async () => {
-    function A() {
+    const A = () => {
       const [value] = useState("a");
       return <TextDisplay>{value}</TextDisplay>;
-    }
-    function B() {
+    };
+    const B = () => {
       const [value] = useState("b");
       return <TextDisplay>{value}</TextDisplay>;
-    }
+    };
     const renderer = new Renderer();
     await renderer.render(<A />);
 
@@ -109,12 +109,12 @@ describe("useState", () => {
 
   test("render 中の setState は、収束するまで描画し直す", async () => {
     const render = vi.fn();
-    function Clamp(props: { max: number }) {
+    const Clamp = (props: { max: number }) => {
       const [value, setValue] = useState(10);
       render(value);
       if (value > props.max) setValue(props.max);
       return <TextDisplay>{value}</TextDisplay>;
-    }
+    };
 
     const tree = await renderToTree(<Clamp max={3} />);
 
@@ -125,11 +125,11 @@ describe("useState", () => {
   });
 
   test("render 中に毎回違う値で setState すると、上限回数でエラーにする", async () => {
-    function Loop() {
+    const Loop = () => {
       const [value, setValue] = useState(0);
       setValue(value + 1);
       return <TextDisplay>{value}</TextDisplay>;
-    }
+    };
 
     await expect(renderToTree(<Loop />, { maxRenderPasses: 3 })).rejects.toThrowError(
       "描画中の state 更新が 3 回描画し直しても収束しません",
@@ -138,12 +138,12 @@ describe("useState", () => {
 
   test("同じ値で setState しても描画し直さない", async () => {
     const render = vi.fn();
-    function Same() {
+    const Same = () => {
       const [value, setValue] = useState(1);
       render();
       setValue(1);
       return <TextDisplay>{value}</TextDisplay>;
-    }
+    };
 
     await renderToTree(<Same />);
 
@@ -153,11 +153,11 @@ describe("useState", () => {
 
 describe("hook のルール", () => {
   test("await の後で hook を呼ぶとエラーにする", async () => {
-    async function Late(): Promise<DisactNode> {
+    const Late = async (): Promise<DisactNode> => {
       await Promise.resolve();
       const [value] = useState(0);
       return <TextDisplay>{value}</TextDisplay>;
-    }
+    };
 
     await expect(renderToTree(<Late />)).rejects.toThrowError(
       "useState はコンポーネントの中で、最初の await より前に呼んでください",
@@ -171,11 +171,11 @@ describe("hook のルール", () => {
   });
 
   test("hook の数が描画ごとに変わるとエラーにする", async () => {
-    function Conditional(props: { extra: boolean }) {
+    const Conditional = (props: { extra: boolean }) => {
       const [a] = useState(0);
       if (props.extra) useState(1);
       return <TextDisplay>{a}</TextDisplay>;
-    }
+    };
     const renderer = new Renderer();
     await renderer.render(<Conditional extra />);
 
@@ -185,11 +185,11 @@ describe("hook のルール", () => {
   });
 
   test("hook の種類が描画ごとに変わるとエラーにする", async () => {
-    function Swap(props: { memo: boolean }) {
+    const Swap = (props: { memo: boolean }) => {
       if (props.memo) useMemo(() => 0, []);
       else useState(0);
       return <TextDisplay>x</TextDisplay>;
-    }
+    };
     const renderer = new Renderer();
     await renderer.render(<Swap memo />);
 
@@ -203,12 +203,12 @@ describe("useMemo", () => {
   test("deps が変わらない間は計算結果を使い回し、保存はしない", async () => {
     const compute = vi.fn((n: number) => n * 2);
     let setUnrelated: SetState<number> = () => {};
-    function Memo(props: { n: number }) {
+    const Memo = (props: { n: number }) => {
       const [, set] = useState(0);
       setUnrelated = set;
       const doubled = useMemo(() => compute(props.n), [props.n]);
       return <TextDisplay>{doubled}</TextDisplay>;
-    }
+    };
     const renderer = new Renderer();
     await renderer.render(<Memo n={1} />);
     setUnrelated(1);
@@ -231,9 +231,9 @@ describe("useMemo", () => {
 describe("Context", () => {
   const Theme = createContext("light");
 
-  function Label(): DisactNode {
+  const Label = (): DisactNode => {
     return <TextDisplay>{useContext(Theme)}</TextDisplay>;
-  }
+  };
 
   test("一番近い Provider の値を読み、無ければ既定値を読む", async () => {
     const tree = await renderToTree(
@@ -252,11 +252,11 @@ describe("Context", () => {
   });
 
   test("async コンポーネントでも await より前なら読める", async () => {
-    async function AsyncLabel(): Promise<DisactNode> {
+    const AsyncLabel = async (): Promise<DisactNode> => {
       const theme = useContext(Theme);
       await Promise.resolve();
       return <TextDisplay>{theme}</TextDisplay>;
-    }
+    };
 
     const tree = await renderToTree(
       <Theme.Provider value="dark">
@@ -272,12 +272,12 @@ describe("async コンポーネント", () => {
   test("兄弟は並列に描画し、結果は書いた順に並べる", async () => {
     const events: string[] = [];
     const gates = { a: Promise.withResolvers<void>(), b: Promise.withResolvers<void>() };
-    async function Wait(props: { name: "a" | "b" }): Promise<DisactNode> {
+    const Wait = async (props: { name: "a" | "b" }): Promise<DisactNode> => {
       events.push(`start ${props.name}`);
       await gates[props.name].promise;
       events.push(`end ${props.name}`);
       return <TextDisplay>{props.name}</TextDisplay>;
-    }
+    };
 
     const rendering = renderToTree(
       <>
