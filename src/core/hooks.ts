@@ -1,7 +1,7 @@
 import type { DisactNode, FunctionComponent } from "./element.ts";
-import { DisactError } from "./errors.ts";
+import { DisactError, formatPath } from "./errors.ts";
 import type { NodePath } from "./host.ts";
-import type { JsonValue, RequireJson } from "./json.ts";
+import { jsonEqual, type JsonValue, type RequireJson } from "./json.ts";
 
 /** state の更新。値か、前の値から次の値を作る関数 */
 export type StateUpdate<T> = T | ((previous: T) => T);
@@ -12,6 +12,8 @@ type HookSlot =
   | {
       readonly kind: "state";
       value: JsonValue;
+      /** 初期値。これと同じ値は保存しない */
+      readonly initial: JsonValue;
       /** useState<T> が作った SetState<T>。T ごとに型が違うので型を消して保持する */
       readonly setState: unknown;
     }
@@ -37,6 +39,8 @@ export interface Fiber {
   contexts: ContextValues;
   /** 以前の interaction で保存された state を取り出す */
   readonly restore: (index: number) => JsonValue | undefined;
+  /** 開発時の警告の出力先。開発時でなければ undefined */
+  readonly warn: ((message: string) => void) | undefined;
   /** state の更新をキューに積む */
   readonly enqueue: (index: number, update: (previous: JsonValue) => JsonValue) => void;
 }
@@ -121,10 +125,21 @@ export const useState = <T>(
           ? ((update as (previous: T) => T)(previous as T) as JsonValue)
           : (update as JsonValue),
       );
-    const value =
-      fiber.restore(index) ??
-      ((typeof initial === "function" ? (initial as () => T)() : initial) as JsonValue);
-    return { kind: "state", value, setState };
+    const resolveInitial = (): JsonValue =>
+      (typeof initial === "function" ? (initial as () => T)() : initial) as JsonValue;
+    const initialValue = resolveInitial();
+    // 初期値と同じ state は保存しないので、初期値は描画のたびに同じ値になる必要がある
+    if (fiber.warn !== undefined && typeof initial === "function") {
+      if (!jsonEqual(initialValue, resolveInitial())) {
+        fiber.warn(
+          `${formatPath(fiber.path)}: useState の初期値が呼び出すたびに変わります。初期値と同じ state は保存しないため、初期値は props から決まる値にしてください`,
+        );
+      }
+    }
+    // 保存した値が null の場合もあるので、undefined（保存されていない）だけを初期値に置き換える
+    const restored = fiber.restore(index);
+    const value = restored === undefined ? initialValue : restored;
+    return { kind: "state", value, initial: initialValue, setState };
   });
   // slot には同じ位置の useState<T> が作った値と setter か、同じ位置で保存した値だけが入る
   return [slot.value as T, slot.setState as SetState<T>];

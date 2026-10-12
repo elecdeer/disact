@@ -35,3 +35,30 @@ export type RequireJson<T, Message extends string> = [T] extends [JsonValue]
   : [T] extends [JsonCompatible<T>]
     ? []
     : [error: Message];
+
+/**
+ * JSON の値が配列か判定する。Array.isArray は readonly の配列を型から除けないため、型ガードにする。
+ */
+const isJsonArray = (value: JsonValue): value is readonly JsonValue[] => Array.isArray(value);
+
+/**
+ * 2 つの JSON の値が同じ内容か判定する。
+ */
+export const jsonEqual = (a: JsonValue, b: JsonValue): boolean => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (isJsonArray(a) || isJsonArray(b)) {
+    if (!isJsonArray(a) || !isJsonArray(b) || a.length !== b.length) return false;
+    return a.every((value, i) => {
+      const other = b[i];
+      return other !== undefined && jsonEqual(value, other);
+    });
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => {
+    const left = a[key];
+    const right = b[key];
+    return left !== undefined && right !== undefined && jsonEqual(left, right);
+  });
+};

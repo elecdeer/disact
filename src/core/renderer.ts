@@ -8,7 +8,7 @@ import {
 import { DisactError, formatPath } from "./errors.ts";
 import { callComponent, type ContextValues, type Fiber, getProviderContext } from "./hooks.ts";
 import { getHostDefinition, type NodePath, type RenderedNode } from "./host.ts";
-import type { JsonValue } from "./json.ts";
+import { jsonEqual, type JsonValue } from "./json.ts";
 import { isMarkdown } from "./markdown.ts";
 
 /** 保存する state。コンポーネントの位置ごとに、hook の番号と値を持つ */
@@ -58,6 +58,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   const restorable = new Map(Object.entries(options.state ?? {}));
   let queue: QueuedUpdate[] = [];
   let visited = new Set<string>();
+  const warn = options.onWarning ?? ((message: string) => console.warn(message));
 
   /**
    * キューにある更新を適用する。値が変わったものがあれば true を返す。
@@ -118,6 +119,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       cursor: 0,
       contexts,
       restore: (index) => restored?.[index],
+      warn: options.dev === true ? warn : undefined,
       enqueue: (index, update) => queue.push({ fiberKey: key, index, update }),
     };
     fibers.set(key, fiber);
@@ -244,7 +246,10 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       for (const [key, fiber] of fibers) {
         const states: Record<string, JsonValue> = {};
         fiber.slots.forEach((slot, index) => {
-          if (slot.kind === "state") states[index] = slot.value;
+          // 初期値と同じ state は、復元時に初期値から作り直せるので保存しない
+          if (slot.kind === "state" && !jsonEqual(slot.value, slot.initial)) {
+            states[index] = slot.value;
+          }
         });
         if (Object.keys(states).length > 0) result[key] = states;
       }

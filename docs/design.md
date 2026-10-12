@@ -70,6 +70,9 @@ custom_id → instanceId / path / event を取り出す
 ## state の保存
 
 - props/state は `JsonValue` に限定する
+- 初期値と同じ state は保存しない（custom_id に収まる量を増やすため）。復元時に見つからない state は初期値を計算し直す
+  - そのため、`useState` の初期値は props だけから決まる値にする必要がある。時刻や乱数、`useInteraction()` の情報（操作したユーザーなど）に依存させてはいけない
+  - 開発時は初期化関数を 2 回呼び、結果が違えば警告する（interaction への依存は検出できない）
 - state をシリアライズして custom_id（100文字）に収まれば埋め込み、収まらなければ `StateStore` に置いて参照だけを入れる
 - `StateStore` は差し替え可能にする（memory / Durable Object / KV など）。version による compare-and-set を持つ
 - Durable Object 版（`disact/cloudflare`）は instance ID ごとに 1 つの DO を使う。revision の比較と保存を DO の中で行うので、同時に来た保存のうち片方だけが成功する

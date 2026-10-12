@@ -60,9 +60,63 @@ describe("useState", () => {
     const tree = await createRenderer({ state: snapshot }).render(<Counter />);
 
     expect({ snapshot, texts: texts(tree) }).toStrictEqual({
-      snapshot: { "0": { "0": 5, "1": "count" } },
+      // "count" は初期値のままなので保存しない
+      snapshot: { "0": { "0": 5 } },
       texts: ["count: 5"],
     });
+  });
+
+  test("初期値と同じ値に戻した state は保存しない", async () => {
+    let setItems: SetState<string[]> = () => {};
+    const List = () => {
+      const [items, set] = useState<string[]>([]);
+      setItems = set;
+      return <TextDisplay>{items.join(",") || "なし"}</TextDisplay>;
+    };
+    const renderer = createRenderer();
+    await renderer.render(<List />);
+    setItems(["a"]);
+    await renderer.render(<List />);
+    const changed = renderer.snapshot();
+
+    setItems([]);
+    await renderer.render(<List />);
+
+    expect({ changed, reverted: renderer.snapshot() }).toStrictEqual({
+      changed: { "0": { "0": ["a"] } },
+      reverted: {},
+    });
+  });
+
+  test("保存した値が null でも、初期値ではなく null を復元する", async () => {
+    const Nullable = () => {
+      const [value] = useState<string | null>("初期値");
+      return <TextDisplay>{value ?? "null"}</TextDisplay>;
+    };
+
+    const tree = await renderToTree(<Nullable />, { state: { "0": { "0": null } } });
+
+    expect(texts(tree)).toStrictEqual(["null"]);
+  });
+
+  test("開発時は、呼び出すたびに変わる初期値を警告する", async () => {
+    const onWarning = vi.fn();
+    let calls = 0;
+    const Random = () => {
+      const [value] = useState(() => {
+        calls += 1;
+        return calls;
+      });
+      return <TextDisplay>{value}</TextDisplay>;
+    };
+
+    await renderToTree(<Random />, { dev: true, onWarning });
+
+    expect(onWarning.mock.calls).toStrictEqual([
+      [
+        "Random[0]: useState の初期値が呼び出すたびに変わります。初期値と同じ state は保存しないため、初期値は props から決まる値にしてください",
+      ],
+    ]);
   });
 
   test("アンマウントされたコンポーネントの state は捨て、再びマウントしたら初期値から始まる", async () => {

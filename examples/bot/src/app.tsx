@@ -119,10 +119,10 @@ const EditProfile = defineModal<{ current: string }, { nickname: string; bio: st
 /** modal で入力した内容を表示する */
 export const Profile = defineView("profile", () => {
   const { user } = useInteraction();
-  const [profile, setProfile] = useState({
-    nickname: user?.global_name ?? user?.username ?? "名無し",
-    bio: "",
-  });
+  // 初期値と同じ state は保存されず、復元時に初期値を計算し直す。
+  // 初期値を操作したユーザーに依存させると復元時に変わってしまうので、未編集は null にして表示時に補う
+  const [edited, setProfile] = useState<{ nickname: string; bio: string } | null>(null);
+  const profile = edited ?? { nickname: user?.global_name ?? user?.username ?? "名無し", bio: "" };
   const edit = useModal(EditProfile, {
     onSubmit: (values, _, { reject }) => {
       if (values.nickname.trim() === "") return reject("ニックネームを入力してください");
