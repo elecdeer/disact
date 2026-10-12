@@ -38,7 +38,8 @@ export {
 } from "./core/hooks.ts";
 export type { JsonValue } from "./core/json.ts";
 export {
-  Renderer,
+  createRenderer,
+  type Renderer,
   type RendererOptions,
   renderToTree,
   type StateSnapshot,
@@ -109,7 +110,7 @@ export {
   type SystemMessages,
 } from "./runtime/app.ts";
 export { type InteractionInfo, useInteraction } from "./runtime/interaction.ts";
-export { MemoryStateStore, type StateStore, type StoredView } from "./runtime/store.ts";
+export { createMemoryStateStore, type StateStore, type StoredView } from "./runtime/store.ts";
 export {
   defineView,
   type ViewAccess,

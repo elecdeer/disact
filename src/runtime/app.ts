@@ -9,7 +9,7 @@ import { DisactError } from "../core/errors.ts";
 import { type ComponentEvent, createComponentEvent } from "../core/event.ts";
 import type { HostEvent, HostNode, RenderedNode } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
-import { Renderer, type StateSnapshot } from "../core/renderer.ts";
+import { createRenderer, type Renderer, type StateSnapshot } from "../core/renderer.ts";
 import { serializeMessage } from "../core/serialize.ts";
 import {
   type CustomIdData,
@@ -107,7 +107,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     snapshot: ViewSnapshot,
     info: InteractionInfo,
   ): { renderer: Renderer; root: DisactElement } => {
-    const renderer = new Renderer({
+    const renderer = createRenderer({
       state: snapshot.state,
       dev: options.dev,
       onWarning: options.onWarning,

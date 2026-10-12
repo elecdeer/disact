@@ -10,6 +10,7 @@ import {
   type HostOutput,
   type RenderedNode,
   type SerializeContext,
+  type TextNode,
 } from "./host.ts";
 import { escapeMarkdown } from "./markdown.ts";
 
@@ -46,7 +47,7 @@ export const serializeMessage = (
           path: [],
         };
 
-  const context = new Serializer(options);
+  const context = createSerializeContext(options);
   const message = context.serializeNode(root, messageDefinition);
 
   const count = countComponents(message.components);
@@ -85,118 +86,118 @@ const definitionsOf = <C extends readonly AnyHostComponent[]>(
 };
 
 /**
- * SerializeContext の実装。
+ * SerializeContext を作る。
  */
-class Serializer implements SerializeContext {
-  readonly #options: SerializeOptions;
-
-  constructor(options: SerializeOptions) {
-    this.#options = options;
-  }
+const createSerializeContext = (
+  options: SerializeOptions,
+): SerializeContext & {
+  serializeNode: <Out>(node: HostNode, definition: HostDefinition<never, Out>) => Out;
+} => {
+  // 戻り値が never の関数を制御フロー解析に効かせるため、型注釈を明示する
+  const fail: (node: HostNode, message: string) => never = (node, message) => {
+    throw new DisactError(message, node.path);
+  };
 
   /**
    * ノードを、そのノード自身の定義でシリアライズする。
    */
-  serializeNode<Out>(node: HostNode, definition: HostDefinition<never, Out>): Out {
+  const serializeNode = <Out>(node: HostNode, definition: HostDefinition<never, Out>): Out =>
     // node.definition === definition であることを呼び出し側で確認しているので、props の型も一致する
-    return (definition as HostDefinition<unknown, Out>).serialize(node, this);
-  }
-
-  children<const C extends readonly AnyHostComponent[]>(
-    node: HostNode,
-    allowed: C,
-    range: CountRange = {},
-  ): HostOutput<C[number]>[] {
-    const definitions = definitionsOf(allowed);
-    const result: HostOutput<C[number]>[] = [];
-    for (const child of node.children) {
-      if (child.kind === "text") {
-        if (child.value.trim() === "") continue;
-        this.fail(node, `${node.definition.name} の子に文字列は置けません`);
-      }
-      result.push(this.#serializeAllowed(child, node, definitions));
-    }
-    const { min, max } = range;
-    if (min !== undefined && result.length < min) {
-      this.fail(node, `子の要素は ${min} 個以上必要です（${result.length} 個）`);
-    }
-    if (max !== undefined && result.length > max) {
-      this.fail(node, `子の要素は最大 ${max} 個です（${result.length} 個）`);
-    }
-    return result;
-  }
-
-  slot<const C extends readonly AnyHostComponent[]>(
-    node: HostNode,
-    name: string,
-    allowed: C,
-  ): HostOutput<C[number]> {
-    const items = (node.slots[name] ?? []).filter(
-      (item) => item.kind === "host" || item.value.trim() !== "",
-    );
-    const [item] = items;
-    if (items.length !== 1 || item === undefined) {
-      this.fail(node, `${name} には要素を 1 つだけ指定してください（${items.length} 個）`);
-    }
-    if (item.kind === "text") {
-      this.fail(node, `${name} に文字列は指定できません`);
-    }
-    return this.#serializeAllowed(item, node, definitionsOf(allowed));
-  }
-
-  text(node: HostNode): string {
-    return node.children
-      .map((child) => {
-        if (child.kind === "host") {
-          this.fail(child, `${node.definition.name} の子には文字列しか置けません`);
-        }
-        return child.value;
-      })
-      .join("");
-  }
-
-  markdown(node: HostNode): string {
-    return node.children
-      .map((child) => {
-        if (child.kind === "host") {
-          this.fail(child, `${node.definition.name} の子には文字列しか置けません`);
-        }
-        return child.markdown ? child.value : escapeMarkdown(child.value);
-      })
-      .join("");
-  }
-
-  customId(node: HostNode, event: string): string {
-    const id = this.#options.customId(node, event);
-    if (id.length < 1 || id.length > MAX_CUSTOM_ID_LENGTH) {
-      this.fail(node, `custom_id は 1〜${MAX_CUSTOM_ID_LENGTH} 文字です（${id.length} 文字）`);
-    }
-    return id;
-  }
-
-  fail(node: HostNode, message: string): never {
-    throw new DisactError(message, node.path);
-  }
+    (definition as HostDefinition<unknown, Out>).serialize(node, context);
 
   /**
    * 子が allowed のいずれかであることを確かめてシリアライズする。
    */
-  #serializeAllowed<Out>(
+  const serializeAllowed = <Out>(
     child: HostNode,
     parent: HostNode,
     definitions: readonly HostDefinition<never, Out>[],
-  ): Out {
+  ): Out => {
     const definition = definitions.find((candidate) => candidate === child.definition);
     if (definition === undefined) {
       const names = definitions.map((candidate) => candidate.name).join(" / ");
-      this.fail(
+      fail(
         child,
         `${parent.definition.name} の中には ${child.definition.name} を置けません（置けるのは ${names}）`,
       );
     }
-    return this.serializeNode(child, definition);
-  }
-}
+    return serializeNode(child, definition);
+  };
+
+  /**
+   * 子の文字列を変換して連結する。子に要素があればエラー。
+   */
+  const joinText = (node: HostNode, convert: (text: TextNode) => string): string =>
+    node.children
+      .map((child) => {
+        if (child.kind === "host") {
+          fail(child, `${node.definition.name} の子には文字列しか置けません`);
+        }
+        return convert(child);
+      })
+      .join("");
+
+  const context = {
+    serializeNode,
+    fail,
+
+    children: <const C extends readonly AnyHostComponent[]>(
+      node: HostNode,
+      allowed: C,
+      range: CountRange = {},
+    ): HostOutput<C[number]>[] => {
+      const definitions = definitionsOf(allowed);
+      const result: HostOutput<C[number]>[] = [];
+      for (const child of node.children) {
+        if (child.kind === "text") {
+          if (child.value.trim() === "") continue;
+          fail(node, `${node.definition.name} の子に文字列は置けません`);
+        }
+        result.push(serializeAllowed(child, node, definitions));
+      }
+      const { min, max } = range;
+      if (min !== undefined && result.length < min) {
+        fail(node, `子の要素は ${min} 個以上必要です（${result.length} 個）`);
+      }
+      if (max !== undefined && result.length > max) {
+        fail(node, `子の要素は最大 ${max} 個です（${result.length} 個）`);
+      }
+      return result;
+    },
+
+    slot: <const C extends readonly AnyHostComponent[]>(
+      node: HostNode,
+      name: string,
+      allowed: C,
+    ): HostOutput<C[number]> => {
+      const items = (node.slots[name] ?? []).filter(
+        (item) => item.kind === "host" || item.value.trim() !== "",
+      );
+      const [item] = items;
+      if (items.length !== 1 || item === undefined) {
+        fail(node, `${name} には要素を 1 つだけ指定してください（${items.length} 個）`);
+      }
+      if (item.kind === "text") {
+        fail(node, `${name} に文字列は指定できません`);
+      }
+      return serializeAllowed(item, node, definitionsOf(allowed));
+    },
+
+    text: (node: HostNode): string => joinText(node, (child) => child.value),
+
+    markdown: (node: HostNode): string =>
+      joinText(node, (child) => (child.markdown ? child.value : escapeMarkdown(child.value))),
+
+    customId: (node: HostNode, event: string): string => {
+      const id = options.customId(node, event);
+      if (id.length < 1 || id.length > MAX_CUSTOM_ID_LENGTH) {
+        fail(node, `custom_id は 1〜${MAX_CUSTOM_ID_LENGTH} 文字です（${id.length} 文字）`);
+      }
+      return id;
+    },
+  };
+  return context;
+};
 
 /**
  * JSON 上のコンポーネントの数を、入れ子も含めて数える。

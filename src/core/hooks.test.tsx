@@ -3,7 +3,7 @@ import { Button, TextDisplay } from "../index.ts";
 import type { DisactNode } from "./element.ts";
 import { createContext, type SetState, useContext, useMemo, useState } from "./hooks.ts";
 import type { RenderedNode } from "./host.ts";
-import { Renderer, renderToTree } from "./renderer.ts";
+import { createRenderer, renderToTree } from "./renderer.ts";
 
 /**
  * 描画結果の文字列を連結して取り出す。
@@ -24,7 +24,7 @@ describe("useState", () => {
       render(count);
       return <TextDisplay>{count}</TextDisplay>;
     };
-    const renderer = new Renderer();
+    const renderer = createRenderer();
     await renderer.render(<Counter />);
 
     setCount((c) => c + 1);
@@ -51,13 +51,13 @@ describe("useState", () => {
         </TextDisplay>
       );
     };
-    const first = new Renderer();
+    const first = createRenderer();
     await first.render(<Counter />);
     setCount(5);
     await first.render(<Counter />);
 
     const snapshot = first.snapshot();
-    const tree = await new Renderer({ state: snapshot }).render(<Counter />);
+    const tree = await createRenderer({ state: snapshot }).render(<Counter />);
 
     expect({ snapshot, texts: texts(tree) }).toStrictEqual({
       snapshot: { "0": { "0": 5, "1": "count" } },
@@ -75,7 +75,7 @@ describe("useState", () => {
     const App = (props: { show: boolean }) => {
       return props.show ? <Counter /> : null;
     };
-    const renderer = new Renderer({ state: { "0/0": { "0": 7 } } });
+    const renderer = createRenderer({ state: { "0/0": { "0": 7 } } });
     await renderer.render(<App show />);
     setCount(8);
     await renderer.render(<App show />);
@@ -99,7 +99,7 @@ describe("useState", () => {
       const [value] = useState("b");
       return <TextDisplay>{value}</TextDisplay>;
     };
-    const renderer = new Renderer();
+    const renderer = createRenderer();
     await renderer.render(<A />);
 
     const tree = await renderer.render(<B />);
@@ -176,7 +176,7 @@ describe("hook のルール", () => {
       if (props.extra) useState(1);
       return <TextDisplay>{a}</TextDisplay>;
     };
-    const renderer = new Renderer();
+    const renderer = createRenderer();
     await renderer.render(<Conditional extra />);
 
     await expect(renderer.render(<Conditional extra={false} />)).rejects.toThrowError(
@@ -190,7 +190,7 @@ describe("hook のルール", () => {
       else useState(0);
       return <TextDisplay>x</TextDisplay>;
     };
-    const renderer = new Renderer();
+    const renderer = createRenderer();
     await renderer.render(<Swap memo />);
 
     await expect(renderer.render(<Swap memo={false} />)).rejects.toThrowError(
@@ -209,7 +209,7 @@ describe("useMemo", () => {
       const doubled = useMemo(() => compute(props.n), [props.n]);
       return <TextDisplay>{doubled}</TextDisplay>;
     };
-    const renderer = new Renderer();
+    const renderer = createRenderer();
     await renderer.render(<Memo n={1} />);
     setUnrelated(1);
     await renderer.render(<Memo n={1} />);

@@ -12,7 +12,7 @@ import {
 import { createComponentInteraction, createTestSession, TEST_USER } from "../testing/index.ts";
 import { createDisact } from "./app.ts";
 import { decodeCustomId } from "./custom-id.ts";
-import { MemoryStateStore } from "./store.ts";
+import { createMemoryStateStore } from "./store.ts";
 import { defineView } from "./view.ts";
 
 const OTHER_USER = { ...TEST_USER, id: "100000000000000002", username: "other" };
@@ -61,7 +61,7 @@ describe("createDisact", () => {
     });
 
     test("state が小さければ custom_id に埋め込み、store を使わない", async () => {
-      const store = new MemoryStateStore();
+      const store = createMemoryStateStore();
       const save = vi.spyOn(store, "save");
       const app = createDisact({ views: [Counter], store });
       const session = await createTestSession(app, Counter, { label: "回数" });
@@ -96,7 +96,7 @@ describe("createDisact", () => {
           </>
         );
       });
-      const app = createDisact({ views: [Notes], store: new MemoryStateStore() });
+      const app = createDisact({ views: [Notes], store: createMemoryStateStore() });
       const session = await createTestSession(app, Notes, {});
 
       await session.click("追加");
@@ -135,7 +135,7 @@ describe("createDisact", () => {
           </ActionRow>
         );
       });
-      const app = createDisact({ views: [Wide], store: new MemoryStateStore() });
+      const app = createDisact({ views: [Wide], store: createMemoryStateStore() });
       const message = await app.renderMessage(Wide, { padding: "x".repeat(100) });
       const interaction = createComponentInteraction({
         customId: firstCustomId(message),
@@ -349,12 +349,12 @@ describe("createDisact", () => {
       ));
       const message = await createDisact({
         views: [Wide],
-        store: new MemoryStateStore(),
+        store: createMemoryStateStore(),
       }).renderMessage(Wide, { padding: "x".repeat(100) });
 
       const response = await createDisact({
         views: [Wide],
-        store: new MemoryStateStore(),
+        store: createMemoryStateStore(),
       }).dispatchComponent(
         createComponentInteraction({ customId: firstCustomId(message), componentType: 2, message }),
       );

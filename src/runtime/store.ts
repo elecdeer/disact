@@ -25,23 +25,17 @@ export interface StateStore {
 }
 
 /**
- * メモリ上に保存する StateStore。常駐サーバーやテスト向けで、プロセスが終わると消える。
+ * メモリ上に保存する StateStore を作る。常駐サーバーやテスト向けで、プロセスが終わると消える。
  */
-export class MemoryStateStore implements StateStore {
-  readonly #views = new Map<string, StoredView>();
-
-  async load(instanceId: string): Promise<StoredView | undefined> {
-    return this.#views.get(instanceId);
-  }
-
-  async save(
-    instanceId: string,
-    snapshot: ViewSnapshot,
-    expectedRevision: number | null,
-  ): Promise<boolean> {
-    const current = this.#views.get(instanceId);
-    if ((current?.revision ?? null) !== expectedRevision) return false;
-    this.#views.set(instanceId, { snapshot, revision: (current?.revision ?? 0) + 1 });
-    return true;
-  }
-}
+export const createMemoryStateStore = (): StateStore => {
+  const views = new Map<string, StoredView>();
+  return {
+    load: async (instanceId) => views.get(instanceId),
+    save: async (instanceId, snapshot, expectedRevision) => {
+      const current = views.get(instanceId);
+      if ((current?.revision ?? null) !== expectedRevision) return false;
+      views.set(instanceId, { snapshot, revision: (current?.revision ?? 0) + 1 });
+      return true;
+    },
+  };
+};
