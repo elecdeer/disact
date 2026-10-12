@@ -15,3 +15,16 @@ pnpm run check
 pnpm run test
 pnpm run build
 ```
+
+コミット時に、ステージしたファイルに `vp check --fix` を実行する git hook を使います。clone した後に一度だけ有効にしてください。
+
+```bash
+vp hooks enable
+```
+
+worktree では `vp hooks` が使えないため、worktree ごとに次のように設定します。
+
+```bash
+git config extensions.worktreeConfig true
+git config --worktree core.hooksPath .vite-hooks
+```
