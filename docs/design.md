@@ -10,6 +10,17 @@
 - handler はツリー上の位置（path）で特定し、path を custom_id に入れる
 - React には依存しない。独自の `jsxImportSource` と軽量なレンダラーを持つ
 
+## ランタイム非依存
+
+- Cloudflare Workers と Node.js の常駐サーバーの両方で動かす。特定ランタイムへのロックインはオプションにする
+- core（`disact`）は Web 標準の API（`fetch` / `Request` / `Response` / `crypto.subtle`）だけを使い、ランタイム固有の import をしない
+- ランタイム固有の処理は subpath のアダプタに分ける（例: `disact/cloudflare` に Durable Object の store、`disact/node` に `node:http` との接続）
+- interaction の受け取り方と応答の返し方を分離する
+  - HTTP Interactions: 応答を HTTP レスポンスとして返す
+  - Gateway（Node の常駐 Bot など）: interaction オブジェクトを受け取り、応答は REST の callback エンドポイントに送る
+- 常駐サーバーではメモリ上の store だけで完結できるようにする（外部ストレージを必須にしない）
+- `waitUntil` は注入する。常駐サーバーでは Promise を追跡し、終了時に待てるようにする
+
 ## 1 interaction の流れ
 
 ```
@@ -29,7 +40,11 @@ custom_id → instanceId / path / event を取り出す
   - シリアライズ、上限の検証、置き場所の検証、handler ID の割り当てはレンダラーがまとめて行う
   - Discord の新しい部品のための逃げ道として `<Raw>` と `createHost()` を用意する
 - **ラベルは children で書く**（`<Button>+1</Button>`）。children に置けるのは文字列と数値だけで、連結して label にする
-- **`{}` で埋め込んだ文字列はデフォルトで Markdown エスケープする**。Markdown として解釈させるときは `<Md>` や `md` タグ付きテンプレートで明示する
+- **文字列の子はデフォルトで Markdown エスケープする**。Markdown として解釈させるときは `mdText` タグ付きテンプレートで明示する
+  - 実行時には JSX のリテラル文字列と `{}` で埋め込んだ値を区別できないため、リテラルもエスケープ対象になる（React で文字列中の `<b>` がタグにならないのと同じ）
+  - `mdText` はリテラル部分をそのまま、埋め込んだ値をエスケープして連結する。信頼できる文字列をそのまま使うときは `rawMarkdown()` を使う
+  - タグ名を `md` にしないのは、Prettier / oxfmt が `md` `markdown` タグのテンプレートを Markdown として整形し、実行時の文字列が変わってしまうため
+- ボタンや選択肢のラベルは Markdown として表示されないので、エスケープしない
 - `allowed_mentions` はデフォルトで何も許可しない
 - メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける
 - リストを描画するときは `key` を必須にする（開発時に警告）。path には index ではなく key を使い、データが変わったときに別の要素の handler を誤って実行しないようにする

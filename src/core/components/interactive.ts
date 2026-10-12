@@ -1,0 +1,340 @@
+import type {
+  APIButtonComponent,
+  APIChannelSelectComponent,
+  APIMentionableSelectComponent,
+  APIRoleSelectComponent,
+  APISelectMenuDefaultValue,
+  APISelectMenuOption,
+  APIStringSelectComponent,
+  APIUserSelectComponent,
+  ChannelType,
+  SelectMenuDefaultValueType,
+} from "discord-api-types/v10";
+import type { DisactNode } from "../element.ts";
+import { createHost, type HostNode, type SerializeContext } from "../host.ts";
+import type { Emoji, HandlerResult, TextChildren } from "./types.ts";
+import { checkIntegerRange, checkMaxLength } from "./validate.ts";
+
+const MAX_BUTTON_LABEL = 80;
+const MAX_URL = 512;
+const MAX_PLACEHOLDER = 150;
+const MAX_OPTIONS = 25;
+const MAX_OPTION_TEXT = 100;
+const MAX_SELECT_VALUES = 25;
+
+// ---------------------------------------------------------------- Button
+
+/** custom_id で interaction を受け取るボタンのスタイル */
+export type ButtonStyleName = "primary" | "secondary" | "success" | "danger";
+
+const BUTTON_STYLES = { primary: 1, secondary: 2, success: 3, danger: 4 } as const;
+
+interface InteractiveButtonProps {
+  /** 省略時は "secondary" */
+  readonly style?: ButtonStyleName;
+  readonly onClick?: () => HandlerResult;
+  readonly emoji?: Emoji;
+  readonly disabled?: boolean;
+  readonly children?: TextChildren;
+}
+
+interface LinkButtonProps {
+  readonly style: "link";
+  readonly url: string;
+  readonly emoji?: Emoji;
+  readonly disabled?: boolean;
+  readonly children?: TextChildren;
+}
+
+interface PremiumButtonProps {
+  readonly style: "premium";
+  readonly skuId: string;
+  readonly disabled?: boolean;
+}
+
+export type ButtonProps = InteractiveButtonProps | LinkButtonProps | PremiumButtonProps;
+
+/**
+ * ボタン。ActionRow の子か、Section の accessory に置く。
+ * ラベルは children に書く。
+ */
+export const Button = createHost<ButtonProps, APIButtonComponent>({
+  name: "Button",
+  serialize(node, context) {
+    const { props } = node;
+    if (props.style === "premium") {
+      return { type: 2, style: 6, sku_id: props.skuId, disabled: props.disabled };
+    }
+
+    const label = context.text(node);
+    checkMaxLength(context, node, "ラベル", label, MAX_BUTTON_LABEL);
+    if (label === "" && props.emoji === undefined) {
+      context.fail(node, "ラベルか emoji のどちらかが必要です");
+    }
+    const common = {
+      type: 2,
+      label: label === "" ? undefined : label,
+      emoji: props.emoji,
+      disabled: props.disabled,
+    } as const;
+
+    if (props.style === "link") {
+      checkMaxLength(context, node, "url", props.url, MAX_URL);
+      return { ...common, style: 5, url: props.url };
+    }
+    return {
+      ...common,
+      style: BUTTON_STYLES[props.style ?? "secondary"],
+      custom_id: context.customId(node, "click"),
+    };
+  },
+});
+
+// ---------------------------------------------------------------- String Select
+
+export interface OptionProps {
+  readonly value: string;
+  readonly description?: string;
+  readonly emoji?: Emoji;
+  /** ラベル */
+  readonly children?: TextChildren;
+}
+
+/**
+ * StringSelect の選択肢。ラベルは children に書く。
+ */
+export const Option = createHost<OptionProps, APISelectMenuOption>({
+  name: "Option",
+  serialize(node, context) {
+    const { props } = node;
+    const label = context.text(node);
+    if (label === "") context.fail(node, "ラベルが必要です");
+    checkMaxLength(context, node, "ラベル", label, MAX_OPTION_TEXT);
+    checkMaxLength(context, node, "value", props.value, MAX_OPTION_TEXT);
+    checkMaxLength(context, node, "description", props.description, MAX_OPTION_TEXT);
+    return {
+      label,
+      value: props.value,
+      description: props.description,
+      emoji: props.emoji,
+    };
+  },
+});
+
+interface SelectBaseProps {
+  readonly placeholder?: string;
+  /** 省略時は 1 */
+  readonly minValues?: number;
+  /** 省略時は 1 */
+  readonly maxValues?: number;
+  readonly disabled?: boolean;
+}
+
+export interface StringSelectProps extends SelectBaseProps {
+  /** 選択中の値。指定した値の Option が選択状態で表示される */
+  readonly value?: readonly string[];
+  readonly onSelect?: (values: readonly string[]) => HandlerResult;
+  /** Option 要素 */
+  readonly children?: DisactNode;
+}
+
+/**
+ * 文字列の選択肢から選ぶセレクトメニュー。ActionRow の子に置く。
+ */
+export const StringSelect = createHost<StringSelectProps, APIStringSelectComponent>({
+  name: "StringSelect",
+  serialize(node, context) {
+    const { props } = node;
+    const options = context.children(node, [Option], { min: 1, max: MAX_OPTIONS });
+    const values = new Set<string>();
+    for (const option of options) {
+      if (values.has(option.value)) {
+        context.fail(node, `Option の value が重複しています: ${option.value}`);
+      }
+      values.add(option.value);
+    }
+    checkSelectBase(context, node, props);
+    if (props.maxValues !== undefined && props.maxValues > options.length) {
+      context.fail(
+        node,
+        `maxValues（${props.maxValues}）が選択肢の数（${options.length}）を超えています`,
+      );
+    }
+
+    const selected = new Set(props.value ?? []);
+    return {
+      type: 3,
+      custom_id: context.customId(node, "select"),
+      options: options.map((option) =>
+        selected.has(option.value) ? { ...option, default: true } : option,
+      ),
+      ...selectBaseFields(props),
+    };
+  },
+});
+
+// ---------------------------------------------------------------- Auto-populated Selects
+
+interface AutoPopulatedSelectProps extends SelectBaseProps {
+  readonly onSelect?: (values: readonly string[]) => HandlerResult;
+}
+
+export interface UserSelectProps extends AutoPopulatedSelectProps {
+  /** 選択中のユーザー ID */
+  readonly value?: readonly string[];
+}
+
+export interface RoleSelectProps extends AutoPopulatedSelectProps {
+  /** 選択中のロール ID */
+  readonly value?: readonly string[];
+}
+
+export interface MentionableSelectProps extends AutoPopulatedSelectProps {
+  /** 選択中のユーザーまたはロール */
+  readonly value?: readonly { readonly id: string; readonly type: "user" | "role" }[];
+}
+
+export interface ChannelSelectProps extends AutoPopulatedSelectProps {
+  /** 選択中のチャンネル ID */
+  readonly value?: readonly string[];
+  /** 選択肢に含めるチャンネルの種類 */
+  readonly channelTypes?: readonly ChannelType[];
+}
+
+/**
+ * ユーザーを選ぶセレクトメニュー。ActionRow の子に置く。
+ */
+export const UserSelect = createHost<UserSelectProps, APIUserSelectComponent>({
+  name: "UserSelect",
+  serialize(node, context) {
+    const { props } = node;
+    checkSelectBase(context, node, props);
+    return {
+      type: 5,
+      custom_id: context.customId(node, "select"),
+      default_values: defaultValues(context, node, props, props.value, (id) => ({
+        id,
+        type: defaultValueType("user"),
+      })),
+      ...selectBaseFields(props),
+    };
+  },
+});
+
+/**
+ * ロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ */
+export const RoleSelect = createHost<RoleSelectProps, APIRoleSelectComponent>({
+  name: "RoleSelect",
+  serialize(node, context) {
+    const { props } = node;
+    checkSelectBase(context, node, props);
+    return {
+      type: 6,
+      custom_id: context.customId(node, "select"),
+      default_values: defaultValues(context, node, props, props.value, (id) => ({
+        id,
+        type: defaultValueType("role"),
+      })),
+      ...selectBaseFields(props),
+    };
+  },
+});
+
+/**
+ * ユーザーとロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ */
+export const MentionableSelect = createHost<MentionableSelectProps, APIMentionableSelectComponent>({
+  name: "MentionableSelect",
+  serialize(node, context) {
+    const { props } = node;
+    checkSelectBase(context, node, props);
+    return {
+      type: 7,
+      custom_id: context.customId(node, "select"),
+      default_values: defaultValues(context, node, props, props.value, (value) => ({
+        id: value.id,
+        type: defaultValueType(value.type),
+      })),
+      ...selectBaseFields(props),
+    };
+  },
+});
+
+/**
+ * チャンネルを選ぶセレクトメニュー。ActionRow の子に置く。
+ */
+export const ChannelSelect = createHost<ChannelSelectProps, APIChannelSelectComponent>({
+  name: "ChannelSelect",
+  serialize(node, context) {
+    const { props } = node;
+    checkSelectBase(context, node, props);
+    return {
+      type: 8,
+      custom_id: context.customId(node, "select"),
+      channel_types: props.channelTypes === undefined ? undefined : [...props.channelTypes],
+      default_values: defaultValues(context, node, props, props.value, (id) => ({
+        id,
+        type: defaultValueType("channel"),
+      })),
+      ...selectBaseFields(props),
+    };
+  },
+});
+
+// ---------------------------------------------------------------- helpers
+
+/**
+ * セレクトメニュー共通の props を検証する。
+ */
+function checkSelectBase(context: SerializeContext, node: HostNode, props: SelectBaseProps): void {
+  checkMaxLength(context, node, "placeholder", props.placeholder, MAX_PLACEHOLDER);
+  checkIntegerRange(context, node, "minValues", props.minValues, 0, MAX_SELECT_VALUES);
+  checkIntegerRange(context, node, "maxValues", props.maxValues, 1, MAX_SELECT_VALUES);
+  const min = props.minValues ?? 1;
+  const max = props.maxValues ?? 1;
+  if (min > max) {
+    context.fail(node, `minValues（${min}）が maxValues（${max}）を超えています`);
+  }
+}
+
+/**
+ * セレクトメニュー共通のフィールドを作る。
+ */
+function selectBaseFields(props: SelectBaseProps) {
+  return {
+    placeholder: props.placeholder,
+    min_values: props.minValues,
+    max_values: props.maxValues,
+    disabled: props.disabled,
+  };
+}
+
+/**
+ * 選択中の値を default_values にする。選択数の上限も確かめる。
+ */
+function defaultValues<T, D extends APISelectMenuDefaultValue<SelectMenuDefaultValueType>>(
+  context: SerializeContext,
+  node: HostNode,
+  props: SelectBaseProps,
+  value: readonly T[] | undefined,
+  toDefault: (value: T) => D,
+): D[] | undefined {
+  if (value === undefined || value.length === 0) return undefined;
+  const max = props.maxValues ?? 1;
+  if (value.length > max) {
+    context.fail(node, `選択中の値（${value.length} 個）が maxValues（${max}）を超えています`);
+  }
+  return value.map(toDefault);
+}
+
+/**
+ * default_values の type を作る。
+ */
+function defaultValueType<T extends `${SelectMenuDefaultValueType}`>(
+  type: T,
+): Extract<SelectMenuDefaultValueType, T> {
+  // string enum の実体を import すると discord-api-types 全体がバンドルされるため、
+  // 値が同じ文字列リテラルを enum 型として扱う
+  return type as Extract<SelectMenuDefaultValueType, T>;
+}

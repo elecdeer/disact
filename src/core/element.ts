@@ -1,0 +1,63 @@
+import type { MarkdownString } from "./markdown.ts";
+
+/** JSX 要素であることを示す識別子 */
+export const ELEMENT_TYPE: unique symbol = Symbol.for("disact.element");
+
+export type Key = string | number;
+
+/**
+ * JSX の子として置ける値。
+ * boolean / null / undefined は何も描画しない（条件付き描画用）。
+ */
+export type DisactNode =
+  | DisactElement
+  | MarkdownString
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | readonly DisactNode[];
+
+/** 関数コンポーネント。async にしてもよい。 */
+export type FunctionComponent<P> = (props: P) => DisactNode | Promise<DisactNode>;
+
+/** JSX 式の評価結果 */
+export interface DisactElement {
+  readonly $$typeof: typeof ELEMENT_TYPE;
+  // 要素の種類ごとに props の型が異なるため、ここでは型を消して保持する
+  readonly type: FunctionComponent<never>;
+  readonly props: object;
+  readonly key: Key | null;
+}
+
+/**
+ * 値が JSX 要素かどうかを判定する。
+ */
+export function isElement(value: unknown): value is DisactElement {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "$$typeof" in value &&
+    value.$$typeof === ELEMENT_TYPE
+  );
+}
+
+/**
+ * JSX 要素を作る。jsx-runtime と host コンポーネントの直接呼び出しから使う。
+ */
+export function createElement(
+  type: FunctionComponent<never>,
+  props: object,
+  key: Key | null | undefined,
+): DisactElement {
+  return { $$typeof: ELEMENT_TYPE, type, props, key: key ?? null };
+}
+
+/**
+ * 複数の子をまとめる。描画結果には何も残さない。
+ */
+export function Fragment(props: { children?: DisactNode }): DisactNode {
+  return props.children;
+}

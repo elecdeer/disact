@@ -1,0 +1,477 @@
+import { describe, expect, expectTypeOf, test } from "vite-plus/test";
+import {
+  ActionRow,
+  Button,
+  ChannelSelect,
+  Container,
+  File,
+  MediaGallery,
+  MediaGalleryItem,
+  MentionableSelect,
+  Message,
+  Option,
+  Raw,
+  RoleSelect,
+  Section,
+  Separator,
+  StringSelect,
+  TextDisplay,
+  Thumbnail,
+  UserSelect,
+} from "../index.ts";
+import type { MarkdownChildren } from "./components/types.ts";
+import type { DisactElement, DisactNode } from "./element.ts";
+import type { HostNode } from "./host.ts";
+import { mdText } from "./markdown.ts";
+import { renderToTree } from "./renderer.ts";
+import { serializeMessage } from "./serialize.ts";
+
+/**
+ * テスト用に、位置とイベント名から custom_id を作る。
+ */
+function pathCustomId(node: HostNode, event: string): string {
+  return `${node.path.map((segment) => segment.id).join("/")}#${event}`;
+}
+
+/**
+ * JSX を描画してメッセージの JSON にする。
+ */
+function toMessage(node: DisactNode) {
+  return serializeMessage(renderToTree(node), { customId: pathCustomId });
+}
+
+describe("serializeMessage", () => {
+  test("Components V2 のメッセージを組み立てる", () => {
+    const message = toMessage(
+      <Container accentColor={0x5865f2}>
+        <TextDisplay>{mdText`## 設定`}</TextDisplay>
+        <Section accessory={<Button style="primary">編集</Button>}>
+          <TextDisplay>名前: *太郎*</TextDisplay>
+        </Section>
+        <Separator spacing="large" />
+        <ActionRow>
+          <Button style="success" emoji={{ name: "✅" }}>
+            保存
+          </Button>
+          <Button style="link" url="https://example.com">
+            ヘルプ
+          </Button>
+        </ActionRow>
+      </Container>,
+    );
+
+    expect(message).toMatchInlineSnapshot(`
+      {
+        "allowed_mentions": {
+          "parse": [],
+        },
+        "components": [
+          {
+            "accent_color": 5793266,
+            "components": [
+              {
+                "content": "## 設定",
+                "type": 10,
+              },
+              {
+                "accessory": {
+                  "custom_id": "0/1/@accessory/0#click",
+                  "disabled": undefined,
+                  "emoji": undefined,
+                  "label": "編集",
+                  "style": 1,
+                  "type": 2,
+                },
+                "components": [
+                  {
+                    "content": "名前: \\*太郎\\*",
+                    "type": 10,
+                  },
+                ],
+                "type": 9,
+              },
+              {
+                "divider": undefined,
+                "spacing": 2,
+                "type": 14,
+              },
+              {
+                "components": [
+                  {
+                    "custom_id": "0/3/0#click",
+                    "disabled": undefined,
+                    "emoji": {
+                      "name": "✅",
+                    },
+                    "label": "保存",
+                    "style": 3,
+                    "type": 2,
+                  },
+                  {
+                    "disabled": undefined,
+                    "emoji": undefined,
+                    "label": "ヘルプ",
+                    "style": 5,
+                    "type": 2,
+                    "url": "https://example.com",
+                  },
+                ],
+                "type": 1,
+              },
+            ],
+            "spoiler": undefined,
+            "type": 17,
+          },
+        ],
+        "flags": 32768,
+      }
+    `);
+  });
+
+  describe("Message", () => {
+    test("ルートに Message が無ければ既定の設定で包む", () => {
+      const message = toMessage(<TextDisplay>hi</TextDisplay>);
+
+      expect({ flags: message.flags, allowed_mentions: message.allowed_mentions }).toStrictEqual({
+        flags: 1 << 15,
+        allowed_mentions: { parse: [] },
+      });
+    });
+
+    test("ephemeral・通知抑制・メンション設定を反映する", () => {
+      const message = toMessage(
+        <Message ephemeral suppressNotifications allowedMentions={{ users: ["1"] }}>
+          <TextDisplay>hi</TextDisplay>
+        </Message>,
+      );
+
+      expect({ flags: message.flags, allowed_mentions: message.allowed_mentions }).toStrictEqual({
+        flags: (1 << 15) | (1 << 6) | (1 << 12),
+        allowed_mentions: { users: ["1"] },
+      });
+    });
+
+    test("中身が空ならエラーにする", () => {
+      expect(() => toMessage(null)).toThrowError("子の要素は 1 個以上必要です（0 個）");
+    });
+  });
+
+  describe("Button", () => {
+    test("ラベルは children を連結し、エスケープしない", () => {
+      const count = 3;
+
+      const message = toMessage(
+        <ActionRow>
+          <Button>+1 *({count})*</Button>
+        </ActionRow>,
+      );
+
+      expect(message.components[0]).toMatchObject({
+        components: [{ label: "+1 *(3)*", style: 2 }],
+      });
+    });
+
+    test("premium ボタンは sku_id だけを送る", () => {
+      const message = toMessage(
+        <ActionRow>
+          <Button style="premium" skuId="123" />
+        </ActionRow>,
+      );
+
+      expect(message.components[0]).toStrictEqual({
+        type: 1,
+        components: [{ type: 2, style: 6, sku_id: "123", disabled: undefined }],
+      });
+    });
+
+    test.each([
+      [<Button>{"a".repeat(81)}</Button>, "ラベル は最大 80 文字です（81 文字）"],
+      [<Button />, "ラベルか emoji のどちらかが必要です"],
+      [
+        <Button style="link" url={`https://example.com/${"a".repeat(512)}`}>
+          x
+        </Button>,
+        "url は最大 512 文字です（532 文字）",
+      ],
+    ])("不正な props はエラーにする: %#", (button, message) => {
+      expect(() => toMessage(<ActionRow>{button}</ActionRow>)).toThrowError(
+        `ActionRow[0] > Button[0]: ${message}`,
+      );
+    });
+  });
+
+  describe("ActionRow", () => {
+    test("ボタンは最大 5 個まで", () => {
+      const buttons = Array.from({ length: 6 }, (_, i) => <Button key={i}>{i}</Button>);
+
+      expect(() => toMessage(<ActionRow>{buttons}</ActionRow>)).toThrowError(
+        "ActionRow[0]: 子の要素は最大 5 個です（6 個）",
+      );
+    });
+
+    test("セレクトメニューと他の要素は同じ行に置けない", () => {
+      expect(() =>
+        toMessage(
+          <ActionRow>
+            <UserSelect />
+            <Button>x</Button>
+          </ActionRow>,
+        ),
+      ).toThrowError("ActionRow[0]: セレクトメニューを置いた ActionRow には、他の要素を置けません");
+    });
+
+    test("置けない要素を置くと、置ける要素を示してエラーにする", () => {
+      expect(() =>
+        toMessage(
+          <ActionRow>
+            <TextDisplay>x</TextDisplay>
+          </ActionRow>,
+        ),
+      ).toThrowError(
+        "ActionRow[0] > TextDisplay[0]: ActionRow の中には TextDisplay を置けません（置けるのは Button / StringSelect / UserSelect / RoleSelect / MentionableSelect / ChannelSelect / Raw）",
+      );
+    });
+  });
+
+  describe("StringSelect", () => {
+    test("value に含まれる選択肢を選択状態にする", () => {
+      const message = toMessage(
+        <ActionRow>
+          <StringSelect placeholder="色" maxValues={2} value={["red"]}>
+            <Option value="red" description="赤い">
+              赤
+            </Option>
+            <Option value="blue">青</Option>
+          </StringSelect>
+        </ActionRow>,
+      );
+
+      expect(message.components[0]).toStrictEqual({
+        type: 1,
+        components: [
+          {
+            type: 3,
+            custom_id: "0/0#select",
+            options: [
+              {
+                label: "赤",
+                value: "red",
+                description: "赤い",
+                emoji: undefined,
+                default: true,
+              },
+              { label: "青", value: "blue", description: undefined, emoji: undefined },
+            ],
+            placeholder: "色",
+            min_values: undefined,
+            max_values: 2,
+            disabled: undefined,
+          },
+        ],
+      });
+    });
+
+    test.each([
+      [
+        <StringSelect>
+          <Option value="a">a</Option>
+          <Option value="a">b</Option>
+        </StringSelect>,
+        "Option の value が重複しています: a",
+      ],
+      [
+        <StringSelect maxValues={3}>
+          <Option value="a">a</Option>
+        </StringSelect>,
+        "maxValues（3）が選択肢の数（1）を超えています",
+      ],
+      [
+        <StringSelect minValues={2} maxValues={1}>
+          <Option value="a">a</Option>
+        </StringSelect>,
+        "minValues（2）が maxValues（1）を超えています",
+      ],
+      [<StringSelect />, "子の要素は 1 個以上必要です（0 個）"],
+    ])("不正な props はエラーにする: %#", (select, message) => {
+      expect(() => toMessage(<ActionRow>{select}</ActionRow>)).toThrowError(
+        `ActionRow[0] > StringSelect[0]: ${message}`,
+      );
+    });
+  });
+
+  describe("自動で選択肢が入るセレクトメニュー", () => {
+    test("value を default_values にする", () => {
+      const message = toMessage(
+        <>
+          <ActionRow>
+            <UserSelect value={["1"]} />
+          </ActionRow>
+          <ActionRow>
+            <RoleSelect value={["2"]} />
+          </ActionRow>
+          <ActionRow>
+            <MentionableSelect
+              maxValues={2}
+              value={[
+                { id: "1", type: "user" },
+                { id: "2", type: "role" },
+              ]}
+            />
+          </ActionRow>
+          <ActionRow>
+            <ChannelSelect value={["3"]} channelTypes={[0]} />
+          </ActionRow>
+        </>,
+      );
+
+      expect(
+        message.components.map((row) =>
+          row.type === 1 ? row.components.map((c) => ({ type: c.type, ...pick(c) })) : [],
+        ),
+      ).toStrictEqual([
+        [{ type: 5, default_values: [{ id: "1", type: "user" }] }],
+        [{ type: 6, default_values: [{ id: "2", type: "role" }] }],
+        [
+          {
+            type: 7,
+            default_values: [
+              { id: "1", type: "user" },
+              { id: "2", type: "role" },
+            ],
+          },
+        ],
+        [{ type: 8, default_values: [{ id: "3", type: "channel" }], channel_types: [0] }],
+      ]);
+    });
+
+    test("選択中の値が maxValues を超えるとエラーにする", () => {
+      expect(() =>
+        toMessage(
+          <ActionRow>
+            <UserSelect value={["1", "2"]} />
+          </ActionRow>,
+        ),
+      ).toThrowError("選択中の値（2 個）が maxValues（1）を超えています");
+    });
+  });
+
+  describe("表示系", () => {
+    test("Thumbnail・MediaGallery・File を組み立てる", () => {
+      const message = toMessage(
+        <>
+          <Section accessory={<Thumbnail url="https://example.com/t.png" description="alt" />}>
+            <TextDisplay>t</TextDisplay>
+          </Section>
+          <MediaGallery>
+            <MediaGalleryItem url="https://example.com/a.png" spoiler />
+          </MediaGallery>
+          <File url="attachment://report.pdf" />
+        </>,
+      );
+
+      expect(message.components).toStrictEqual([
+        {
+          type: 9,
+          components: [{ type: 10, content: "t" }],
+          accessory: {
+            type: 11,
+            media: { url: "https://example.com/t.png" },
+            description: "alt",
+            spoiler: undefined,
+          },
+        },
+        {
+          type: 12,
+          items: [
+            { media: { url: "https://example.com/a.png" }, description: undefined, spoiler: true },
+          ],
+        },
+        { type: 13, file: { url: "attachment://report.pdf" }, spoiler: undefined },
+      ]);
+    });
+
+    test("TextDisplay の子に要素は置けない（型で防ぐ）", () => {
+      expectTypeOf<DisactElement>().not.toExtend<MarkdownChildren>();
+    });
+
+    test("Section の accessory が無ければエラーにする", () => {
+      expect(() =>
+        toMessage(
+          // accessory を渡し忘れた場合を想定し、型エラーを避けるために null を渡す
+          <Section accessory={null as never}>
+            <TextDisplay>x</TextDisplay>
+          </Section>,
+        ),
+      ).toThrowError("Section[0]: accessory には要素を 1 つだけ指定してください（0 個）");
+    });
+
+    test("Container の accentColor の範囲を検証する", () => {
+      expect(() =>
+        toMessage(
+          <Container accentColor={0x1000000}>
+            <TextDisplay>x</TextDisplay>
+          </Container>,
+        ),
+      ).toThrowError("Container[0]: accentColor は 0x000000〜0xFFFFFF の整数です（16777216）");
+    });
+  });
+
+  describe("上限", () => {
+    test("コンポーネントは入れ子も含めて 40 個まで", () => {
+      const rows = Array.from({ length: 7 }, (_, row) => (
+        <ActionRow key={row}>
+          {Array.from({ length: 5 }, (_, i) => (
+            <Button key={i}>{i}</Button>
+          ))}
+        </ActionRow>
+      ));
+
+      expect(() => toMessage(rows)).toThrowError(
+        "コンポーネントは入れ子も含めて最大 40 個です（42 個）",
+      );
+    });
+
+    test("custom_id が 100 文字を超えるとエラーにする", () => {
+      expect(() =>
+        serializeMessage(
+          renderToTree(
+            <ActionRow>
+              <Button>x</Button>
+            </ActionRow>,
+          ),
+          { customId: () => "a".repeat(101) },
+        ),
+      ).toThrowError("ActionRow[0] > Button[0]: custom_id は 1〜100 文字です（101 文字）");
+    });
+  });
+
+  describe("Raw", () => {
+    test("JSON をそのまま出力し、コンポーネント数にも数える", () => {
+      const message = toMessage(
+        <>
+          <Raw component={{ type: 14, divider: false }} />
+          <ActionRow>
+            <Raw component={{ type: 2, style: 2, custom_id: "raw", label: "raw" }} />
+          </ActionRow>
+        </>,
+      );
+
+      expect(message.components).toStrictEqual([
+        { type: 14, divider: false },
+        { type: 1, components: [{ type: 2, style: 2, custom_id: "raw", label: "raw" }] },
+      ]);
+    });
+  });
+});
+
+/**
+ * セレクトメニューの JSON から、検証したいフィールドだけを取り出す。
+ */
+function pick(component: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(component).filter(
+      ([key, value]) =>
+        (key === "default_values" || key === "channel_types") && value !== undefined,
+    ),
+  );
+}
