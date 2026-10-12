@@ -1,0 +1,57 @@
+# disact のサンプル Bot
+
+同じソース（[src/app.tsx](src/app.tsx)）を、Cloudflare Workers と Node.js の両方で動かすサンプルです。
+
+| コマンド      | 内容                                                         |
+| ------------- | ------------------------------------------------------------ |
+| `/counter`    | ボタンで数を増減する。リセットは確認つき（`ConfirmButton`）  |
+| `/prefecture` | 47 件の選択肢をページ送りで選ぶ（`PagedSelect`）             |
+| `/profile`    | modal でプロフィールを編集する（`useModal`、本人にだけ表示） |
+
+## 準備
+
+1. リポジトリのルートで disact をビルドする
+
+   ```bash
+   pnpm install
+   pnpm run build
+   ```
+
+2. Discord Developer Portal でアプリケーションを作り、次の値を控える
+   - Application ID
+   - Public Key
+   - Bot Token
+
+3. スラッシュコマンドを登録する
+
+   ```bash
+   DISCORD_APPLICATION_ID=... DISCORD_BOT_TOKEN=... pnpm run register
+   ```
+
+## Cloudflare Workers で動かす
+
+```bash
+echo "DISCORD_PUBLIC_KEY=..." > .dev.vars
+pnpm run dev:worker
+```
+
+デプロイする場合は、公開鍵を secret に登録してからデプロイします。
+
+```bash
+pnpm exec wrangler secret put DISCORD_PUBLIC_KEY
+pnpm run deploy:worker
+```
+
+custom_id に収まらない state は Durable Object（`DisactStateObject`）に保存し、最後の保存から 24 時間で削除します。
+
+## Node.js で動かす
+
+```bash
+DISCORD_PUBLIC_KEY=... PORT=3000 pnpm run dev:node
+```
+
+state はメモリに保存するので、プロセスを再起動すると古いメッセージの操作は期限切れになります。
+
+## Discord から届くようにする
+
+Developer Portal の「Interactions Endpoint URL」に、Bot の URL を設定します。ローカルで試す場合は、`cloudflared tunnel --url http://localhost:8787` などで公開 URL を作って設定します。

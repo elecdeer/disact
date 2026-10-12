@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "disact-example-bot",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-01",
+  "durable_objects": {
+    "bindings": [{ "name": "STATE", "class_name": "DisactStateObject" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DisactStateObject"] }],
+  // DISCORD_PUBLIC_KEY は `wrangler secret put DISCORD_PUBLIC_KEY`（ローカルでは .dev.vars）で設定する
+}
