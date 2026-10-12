@@ -55,6 +55,25 @@ export function createElement(
   return { $$typeof: ELEMENT_TYPE, type, props, key: key ?? null };
 }
 
+const staticChildren = new WeakSet<readonly unknown[]>();
+
+/**
+ * JSX に直接並べて書いた子の配列に印を付ける。
+ * この配列は要素の数や順序が変わらないので、key が無くても警告しない。
+ */
+export function markStaticChildren(props: object): void {
+  if ("children" in props && Array.isArray(props.children)) {
+    staticChildren.add(props.children);
+  }
+}
+
+/**
+ * 配列が JSX に直接並べて書いた子かどうかを判定する。
+ */
+export function isStaticChildren(children: readonly unknown[]): boolean {
+  return staticChildren.has(children);
+}
+
 /**
  * 複数の子をまとめる。描画結果には何も残さない。
  */

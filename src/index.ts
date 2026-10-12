@@ -27,7 +27,22 @@ export {
   mdText,
   rawMarkdown,
 } from "./core/markdown.ts";
-export { renderToTree } from "./core/renderer.ts";
+export {
+  type Context,
+  createContext,
+  type SetState,
+  type StateUpdate,
+  useContext,
+  useMemo,
+  useState,
+} from "./core/hooks.ts";
+export type { JsonValue } from "./core/json.ts";
+export {
+  Renderer,
+  type RendererOptions,
+  renderToTree,
+  type StateSnapshot,
+} from "./core/renderer.ts";
 export {
   MAX_COMPONENTS,
   MAX_CUSTOM_ID_LENGTH,

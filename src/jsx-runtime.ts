@@ -5,12 +5,13 @@ import {
   Fragment,
   type FunctionComponent,
   type Key,
+  markStaticChildren,
 } from "./core/element.ts";
 
 export { Fragment };
 
 /**
- * JSX の変換結果から呼ばれ、要素を作る。
+ * JSX の変換結果から呼ばれ、子が 1 つ以下の要素を作る。
  */
 export function jsx(
   type: FunctionComponent<never>,
@@ -20,7 +21,17 @@ export function jsx(
   return createElement(type, props, key);
 }
 
-export { jsx as jsxs };
+/**
+ * JSX の変換結果から呼ばれ、子を複数並べて書いた要素を作る。
+ */
+export function jsxs(
+  type: FunctionComponent<never>,
+  props: object,
+  key?: Key | null,
+): DisactElement {
+  markStaticChildren(props);
+  return createElement(type, props, key);
+}
 
 export declare namespace JSX {
   type Element = DisactElement;

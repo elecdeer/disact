@@ -36,13 +36,13 @@ function pathCustomId(node: HostNode, event: string): string {
 /**
  * JSX を描画してメッセージの JSON にする。
  */
-function toMessage(node: DisactNode) {
-  return serializeMessage(renderToTree(node), { customId: pathCustomId });
+async function toMessage(node: DisactNode) {
+  return serializeMessage(await renderToTree(node), { customId: pathCustomId });
 }
 
 describe("serializeMessage", () => {
-  test("Components V2 のメッセージを組み立てる", () => {
-    const message = toMessage(
+  test("Components V2 のメッセージを組み立てる", async () => {
+    const message = await toMessage(
       <Container accentColor={0x5865f2}>
         <TextDisplay>{mdText`## 設定`}</TextDisplay>
         <Section accessory={<Button style="primary">編集</Button>}>
@@ -129,8 +129,8 @@ describe("serializeMessage", () => {
   });
 
   describe("Message", () => {
-    test("ルートに Message が無ければ既定の設定で包む", () => {
-      const message = toMessage(<TextDisplay>hi</TextDisplay>);
+    test("ルートに Message が無ければ既定の設定で包む", async () => {
+      const message = await toMessage(<TextDisplay>hi</TextDisplay>);
 
       expect({ flags: message.flags, allowed_mentions: message.allowed_mentions }).toStrictEqual({
         flags: 1 << 15,
@@ -138,8 +138,8 @@ describe("serializeMessage", () => {
       });
     });
 
-    test("ephemeral・通知抑制・メンション設定を反映する", () => {
-      const message = toMessage(
+    test("ephemeral・通知抑制・メンション設定を反映する", async () => {
+      const message = await toMessage(
         <Message ephemeral suppressNotifications allowedMentions={{ users: ["1"] }}>
           <TextDisplay>hi</TextDisplay>
         </Message>,
@@ -151,16 +151,16 @@ describe("serializeMessage", () => {
       });
     });
 
-    test("中身が空ならエラーにする", () => {
-      expect(() => toMessage(null)).toThrowError("子の要素は 1 個以上必要です（0 個）");
+    test("中身が空ならエラーにする", async () => {
+      await expect(toMessage(null)).rejects.toThrowError("子の要素は 1 個以上必要です（0 個）");
     });
   });
 
   describe("Button", () => {
-    test("ラベルは children を連結し、エスケープしない", () => {
+    test("ラベルは children を連結し、エスケープしない", async () => {
       const count = 3;
 
-      const message = toMessage(
+      const message = await toMessage(
         <ActionRow>
           <Button>+1 *({count})*</Button>
         </ActionRow>,
@@ -171,8 +171,8 @@ describe("serializeMessage", () => {
       });
     });
 
-    test("premium ボタンは sku_id だけを送る", () => {
-      const message = toMessage(
+    test("premium ボタンは sku_id だけを送る", async () => {
+      const message = await toMessage(
         <ActionRow>
           <Button style="premium" skuId="123" />
         </ActionRow>,
@@ -193,49 +193,51 @@ describe("serializeMessage", () => {
         </Button>,
         "url は最大 512 文字です（532 文字）",
       ],
-    ])("不正な props はエラーにする: %#", (button, message) => {
-      expect(() => toMessage(<ActionRow>{button}</ActionRow>)).toThrowError(
+    ])("不正な props はエラーにする: %#", async (button, message) => {
+      await expect(toMessage(<ActionRow>{button}</ActionRow>)).rejects.toThrowError(
         `ActionRow[0] > Button[0]: ${message}`,
       );
     });
   });
 
   describe("ActionRow", () => {
-    test("ボタンは最大 5 個まで", () => {
+    test("ボタンは最大 5 個まで", async () => {
       const buttons = Array.from({ length: 6 }, (_, i) => <Button key={i}>{i}</Button>);
 
-      expect(() => toMessage(<ActionRow>{buttons}</ActionRow>)).toThrowError(
+      await expect(toMessage(<ActionRow>{buttons}</ActionRow>)).rejects.toThrowError(
         "ActionRow[0]: 子の要素は最大 5 個です（6 個）",
       );
     });
 
-    test("セレクトメニューと他の要素は同じ行に置けない", () => {
-      expect(() =>
+    test("セレクトメニューと他の要素は同じ行に置けない", async () => {
+      await expect(
         toMessage(
           <ActionRow>
             <UserSelect />
             <Button>x</Button>
           </ActionRow>,
         ),
-      ).toThrowError("ActionRow[0]: セレクトメニューを置いた ActionRow には、他の要素を置けません");
+      ).rejects.toThrowError(
+        "ActionRow[0]: セレクトメニューを置いた ActionRow には、他の要素を置けません",
+      );
     });
 
-    test("置けない要素を置くと、置ける要素を示してエラーにする", () => {
-      expect(() =>
+    test("置けない要素を置くと、置ける要素を示してエラーにする", async () => {
+      await expect(
         toMessage(
           <ActionRow>
             <TextDisplay>x</TextDisplay>
           </ActionRow>,
         ),
-      ).toThrowError(
+      ).rejects.toThrowError(
         "ActionRow[0] > TextDisplay[0]: ActionRow の中には TextDisplay を置けません（置けるのは Button / StringSelect / UserSelect / RoleSelect / MentionableSelect / ChannelSelect / Raw）",
       );
     });
   });
 
   describe("StringSelect", () => {
-    test("value に含まれる選択肢を選択状態にする", () => {
-      const message = toMessage(
+    test("value に含まれる選択肢を選択状態にする", async () => {
+      const message = await toMessage(
         <ActionRow>
           <StringSelect placeholder="色" maxValues={2} value={["red"]}>
             <Option value="red" description="赤い">
@@ -292,16 +294,16 @@ describe("serializeMessage", () => {
         "minValues（2）が maxValues（1）を超えています",
       ],
       [<StringSelect />, "子の要素は 1 個以上必要です（0 個）"],
-    ])("不正な props はエラーにする: %#", (select, message) => {
-      expect(() => toMessage(<ActionRow>{select}</ActionRow>)).toThrowError(
+    ])("不正な props はエラーにする: %#", async (select, message) => {
+      await expect(toMessage(<ActionRow>{select}</ActionRow>)).rejects.toThrowError(
         `ActionRow[0] > StringSelect[0]: ${message}`,
       );
     });
   });
 
   describe("自動で選択肢が入るセレクトメニュー", () => {
-    test("value を default_values にする", () => {
-      const message = toMessage(
+    test("value を default_values にする", async () => {
+      const message = await toMessage(
         <>
           <ActionRow>
             <UserSelect value={["1"]} />
@@ -344,20 +346,20 @@ describe("serializeMessage", () => {
       ]);
     });
 
-    test("選択中の値が maxValues を超えるとエラーにする", () => {
-      expect(() =>
+    test("選択中の値が maxValues を超えるとエラーにする", async () => {
+      await expect(
         toMessage(
           <ActionRow>
             <UserSelect value={["1", "2"]} />
           </ActionRow>,
         ),
-      ).toThrowError("選択中の値（2 個）が maxValues（1）を超えています");
+      ).rejects.toThrowError("選択中の値（2 個）が maxValues（1）を超えています");
     });
   });
 
   describe("表示系", () => {
-    test("Thumbnail・MediaGallery・File を組み立てる", () => {
-      const message = toMessage(
+    test("Thumbnail・MediaGallery・File を組み立てる", async () => {
+      const message = await toMessage(
         <>
           <Section accessory={<Thumbnail url="https://example.com/t.png" description="alt" />}>
             <TextDisplay>t</TextDisplay>
@@ -390,34 +392,36 @@ describe("serializeMessage", () => {
       ]);
     });
 
-    test("TextDisplay の子に要素は置けない（型で防ぐ）", () => {
+    test("TextDisplay の子に要素は置けない（型で防ぐ）", async () => {
       expectTypeOf<DisactElement>().not.toExtend<MarkdownChildren>();
     });
 
-    test("Section の accessory が無ければエラーにする", () => {
-      expect(() =>
+    test("Section の accessory が無ければエラーにする", async () => {
+      await expect(
         toMessage(
           // accessory を渡し忘れた場合を想定し、型エラーを避けるために null を渡す
           <Section accessory={null as never}>
             <TextDisplay>x</TextDisplay>
           </Section>,
         ),
-      ).toThrowError("Section[0]: accessory には要素を 1 つだけ指定してください（0 個）");
+      ).rejects.toThrowError("Section[0]: accessory には要素を 1 つだけ指定してください（0 個）");
     });
 
-    test("Container の accentColor の範囲を検証する", () => {
-      expect(() =>
+    test("Container の accentColor の範囲を検証する", async () => {
+      await expect(
         toMessage(
           <Container accentColor={0x1000000}>
             <TextDisplay>x</TextDisplay>
           </Container>,
         ),
-      ).toThrowError("Container[0]: accentColor は 0x000000〜0xFFFFFF の整数です（16777216）");
+      ).rejects.toThrowError(
+        "Container[0]: accentColor は 0x000000〜0xFFFFFF の整数です（16777216）",
+      );
     });
   });
 
   describe("上限", () => {
-    test("コンポーネントは入れ子も含めて 40 個まで", () => {
+    test("コンポーネントは入れ子も含めて 40 個まで", async () => {
       const rows = Array.from({ length: 7 }, (_, row) => (
         <ActionRow key={row}>
           {Array.from({ length: 5 }, (_, i) => (
@@ -426,28 +430,27 @@ describe("serializeMessage", () => {
         </ActionRow>
       ));
 
-      expect(() => toMessage(rows)).toThrowError(
+      await expect(toMessage(rows)).rejects.toThrowError(
         "コンポーネントは入れ子も含めて最大 40 個です（42 個）",
       );
     });
 
-    test("custom_id が 100 文字を超えるとエラーにする", () => {
-      expect(() =>
-        serializeMessage(
-          renderToTree(
-            <ActionRow>
-              <Button>x</Button>
-            </ActionRow>,
-          ),
-          { customId: () => "a".repeat(101) },
-        ),
-      ).toThrowError("ActionRow[0] > Button[0]: custom_id は 1〜100 文字です（101 文字）");
+    test("custom_id が 100 文字を超えるとエラーにする", async () => {
+      const tree = await renderToTree(
+        <ActionRow>
+          <Button>x</Button>
+        </ActionRow>,
+      );
+
+      expect(() => serializeMessage(tree, { customId: () => "a".repeat(101) })).toThrowError(
+        "ActionRow[0] > Button[0]: custom_id は 1〜100 文字です（101 文字）",
+      );
     });
   });
 
   describe("Raw", () => {
-    test("JSON をそのまま出力し、コンポーネント数にも数える", () => {
-      const message = toMessage(
+    test("JSON をそのまま出力し、コンポーネント数にも数える", async () => {
+      const message = await toMessage(
         <>
           <Raw component={{ type: 14, divider: false }} />
           <ActionRow>
