@@ -22,6 +22,7 @@
   },
   "exports": {
     ".": "./dist/index.mjs",
+    "./cloudflare": "./dist/cloudflare/index.mjs",
     "./jsx-dev-runtime": "./dist/jsx-dev-runtime.mjs",
     "./jsx-runtime": "./dist/jsx-runtime.mjs",
     "./node": "./dist/node/index.mjs",
@@ -42,9 +43,12 @@
     "discord-api-types": "^0.38.56"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.4.0",
+    "@cloudflare/workers-types": "^5.20261012.1",
     "@types/node": "^26.6.5",
     "typescript": "^7.0.2",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
   },
   "devEngines": {
     "packageManager": {

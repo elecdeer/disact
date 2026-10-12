@@ -1,3 +1,4 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -8,12 +9,15 @@ export default defineConfig({
       "src/jsx-dev-runtime.ts",
       "src/testing/index.ts",
       "src/node/index.ts",
+      "src/cloudflare/index.ts",
     ],
     deps: {
       // tsdown <0.23 compatibility: resolve external dependency subpaths.
       // Remove to preserve subpath imports as written (the new default).
       // https://tsdown.dev/options/dependencies#deps-resolvedepsubpath
       resolveDepSubpath: true,
+      // Workers のランタイムが提供するモジュールはバンドルしない
+      neverBundle: [/^cloudflare:/],
     },
     dts: {
       generator: "tsgo",
@@ -21,7 +25,35 @@ export default defineConfig({
     exports: true,
   },
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          include: ["src/**/*.test.{ts,tsx}"],
+          exclude: ["src/cloudflare/**"],
+        },
+      },
+      {
+        extends: true,
+        // Durable Object などの Cloudflare 固有の部分は、Workers のランタイムでテストする
+        plugins: [
+          cloudflareTest({
+            main: "./src/cloudflare/test-worker.ts",
+            miniflare: {
+              compatibilityDate: "2026-09-01",
+              durableObjects: {
+                STATE: { className: "DisactStateObject", useSQLite: true },
+              },
+            },
+          }),
+        ],
+        test: {
+          name: "workers",
+          include: ["src/cloudflare/**/*.test.ts"],
+        },
+      },
+    ],
   },
   lint: {
     options: {

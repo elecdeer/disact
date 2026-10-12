@@ -72,7 +72,10 @@ custom_id → instanceId / path / event を取り出す
 - props/state は `JsonValue` に限定する
 - state をシリアライズして custom_id（100文字）に収まれば埋め込み、収まらなければ `StateStore` に置いて参照だけを入れる
 - `StateStore` は差し替え可能にする（memory / Durable Object / KV など）。version による compare-and-set を持つ
-- Durable Object 版は 1 メッセージ = 1 DO にし、同じメッセージへの連打を直列化する
+- Durable Object 版（`disact/cloudflare`）は instance ID ごとに 1 つの DO を使う。revision の比較と保存を DO の中で行うので、同時に来た保存のうち片方だけが成功する
+  - 競合した操作には「もう一度お試しください」と返す。操作全体を DO の中で直列に処理する方式は、必要になったら検討する
+  - DO との受け渡しは JSON 文字列にする（再帰型の JsonValue を RPC の型に通すと型推論が深くなりすぎるため）
+  - `ttlMs` を指定すると、最後の保存から一定時間後に alarm で削除する
 
 ## 応答と時間制限
 

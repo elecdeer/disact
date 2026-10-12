@@ -114,9 +114,37 @@ const decodeSnapshot = (encoded: string): ViewSnapshot | undefined => {
   }
   if (!Array.isArray(parsed) || parsed.length !== 2) return undefined;
   const [props, state]: readonly unknown[] = parsed;
-  if (!isStateSnapshot(state)) return undefined;
+  return toSnapshot({ props, state });
+};
+
+/**
+ * JSON 文字列にした snapshot（{ props, state }）を読み取る。形式が不正なら undefined を返す。
+ */
+export const parseSnapshot = (json: string): ViewSnapshot | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !("props" in parsed) ||
+    !("state" in parsed)
+  ) {
+    return undefined;
+  }
+  return toSnapshot({ props: parsed.props, state: parsed.state });
+};
+
+/**
+ * JSON から読んだ値を ViewSnapshot として検証する。
+ */
+const toSnapshot = (value: { props: unknown; state: unknown }): ViewSnapshot | undefined => {
+  if (!isStateSnapshot(value.state)) return undefined;
   // JSON.parse の結果なので、props は JSON の値
-  return { props: props as JsonValue, state };
+  return { props: value.props as JsonValue, state: value.state };
 };
 
 /**
