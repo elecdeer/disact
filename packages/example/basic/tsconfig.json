@@ -1,8 +1,0 @@
-{
-  "extends": "@monorepo/tsconfig/tsconfig.json",
-  "compilerOptions": {
-    "rootDir": ".",
-    "jsx": "react-jsxdev",
-    "jsxImportSource": "disact"
-  }
-}
