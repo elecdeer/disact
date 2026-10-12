@@ -1,4 +1,5 @@
 import { createElement, type DisactElement, type FunctionComponent } from "./element.ts";
+import type { ComponentEvent } from "./event.ts";
 
 /** ツリー上の位置の1段分 */
 export interface PathSegment {
@@ -61,11 +62,21 @@ export interface SerializeContext {
   fail(node: HostNode, message: string): never;
 }
 
+/** host が受け取る interaction のイベント */
+export interface HostEvent {
+  /** handler を受け取る props の名前 */
+  readonly prop: string;
+  /** handler に渡す引数を作る */
+  readonly args: (event: ComponentEvent) => readonly unknown[];
+}
+
 /** host 要素の振る舞いの定義 */
 export interface HostDefinition<P, Out> {
   readonly name: string;
   /** 要素を受け取る children 以外の props 名 */
   readonly slots?: readonly string[];
+  /** 受け取るイベント。キーは SerializeContext.customId に渡すイベント名 */
+  readonly events?: Readonly<Record<string, HostEvent>>;
   // メソッド記法にしているのは、引数の型を双変にして HostDefinition<never, Out> へ代入できるようにするため
   serialize(node: HostNode<P>, context: SerializeContext): Out;
 }

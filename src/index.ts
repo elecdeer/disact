@@ -92,3 +92,28 @@ export {
 export { Message, type MessageProps, type SerializedMessage } from "./core/components/message.ts";
 export { Raw, type RawProps } from "./core/components/raw.ts";
 export type { Emoji, MarkdownChildren, TextChildren } from "./core/components/types.ts";
+
+export {
+  type ComponentEvent,
+  type SelectedChannel,
+  type SelectedMentionable,
+  type SelectedRole,
+  type SelectedUser,
+} from "./core/event.ts";
+export type { JsonCompatible, RequireJson } from "./core/json.ts";
+export {
+  createDisact,
+  type Disact,
+  type DisactOptions,
+  type RenderMessageOptions,
+  type SystemMessages,
+} from "./runtime/app.ts";
+export { type InteractionInfo, useInteraction } from "./runtime/interaction.ts";
+export { MemoryStateStore, type StateStore, type StoredView } from "./runtime/store.ts";
+export {
+  defineView,
+  type ViewAccess,
+  type ViewDefinition,
+  type ViewOptions,
+} from "./runtime/view.ts";
+export type { ViewSnapshot } from "./runtime/custom-id.ts";

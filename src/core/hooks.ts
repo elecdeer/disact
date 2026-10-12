@@ -1,7 +1,7 @@
 import type { DisactNode, FunctionComponent } from "./element.ts";
 import { DisactError } from "./errors.ts";
 import type { NodePath } from "./host.ts";
-import type { JsonValue } from "./json.ts";
+import type { JsonValue, RequireJson } from "./json.ts";
 
 /** state の更新。値か、前の値から次の値を作る関数 */
 export type StateUpdate<T> = T | ((previous: T) => T);
@@ -100,19 +100,18 @@ function nextSlot<K extends HookSlot["kind"]>(
   return slot as Extract<HookSlot, { kind: K }>;
 }
 
-/** T が JSON として保存できない値のときに、追加の引数を要求して型エラーにする */
-type RequireJson<T> = T extends JsonValue
-  ? []
-  : [
-      error: "useState の値は JSON として保存できる値（文字列・数値・真偽値・null・配列・オブジェクト）にしてください",
-    ];
-
 /**
  * interaction をまたいで保存される state。値は JSON として保存できるものに限る。
  */
 // T に JsonValue の制約を付けると useState(0) が 0 型に推論されてしまうため、
 // T は制約なしで推論させ、JSON かどうかは残りの引数の型で検査する
-export function useState<T>(initial: T | (() => T), ..._json: RequireJson<T>): [T, SetState<T>] {
+export function useState<T>(
+  initial: T | (() => T),
+  ..._json: RequireJson<
+    T,
+    "useState の値は JSON として保存できる値（文字列・数値・真偽値・null・配列・オブジェクト）にしてください"
+  >
+): [T, SetState<T>] {
   const fiber = useFiber("useState");
   const slot = nextSlot(fiber, "state", (index) => {
     // 以下の型アサーションは、RequireJson<T> により T が JSON の値に限られることに基づく

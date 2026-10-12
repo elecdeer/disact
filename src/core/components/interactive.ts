@@ -11,6 +11,18 @@ import type {
   SelectMenuDefaultValueType,
 } from "discord-api-types/v10";
 import type { DisactNode } from "../element.ts";
+import {
+  type ComponentEvent,
+  type SelectedChannel,
+  type SelectedMentionable,
+  type SelectedRole,
+  type SelectedUser,
+  selectedChannels,
+  selectedMentionables,
+  selectedRoles,
+  selectedUsers,
+  selectedValues,
+} from "../event.ts";
 import { createHost, type HostNode, type SerializeContext } from "../host.ts";
 import type { Emoji, HandlerResult, TextChildren } from "./types.ts";
 import { checkIntegerRange, checkMaxLength } from "./validate.ts";
@@ -32,7 +44,7 @@ const BUTTON_STYLES = { primary: 1, secondary: 2, success: 3, danger: 4 } as con
 interface InteractiveButtonProps {
   /** 省略時は "secondary" */
   readonly style?: ButtonStyleName;
-  readonly onClick?: () => HandlerResult;
+  readonly onClick?: (event: ComponentEvent) => HandlerResult;
   readonly emoji?: Emoji;
   readonly disabled?: boolean;
   readonly children?: TextChildren;
@@ -60,6 +72,7 @@ export type ButtonProps = InteractiveButtonProps | LinkButtonProps | PremiumButt
  */
 export const Button = createHost<ButtonProps, APIButtonComponent>({
   name: "Button",
+  events: { click: { prop: "onClick", args: (event) => [event] } },
   serialize(node, context) {
     const { props } = node;
     if (props.style === "premium") {
@@ -133,7 +146,7 @@ interface SelectBaseProps {
 export interface StringSelectProps extends SelectBaseProps {
   /** 選択中の値。指定した値の Option が選択状態で表示される */
   readonly value?: readonly string[];
-  readonly onSelect?: (values: readonly string[]) => HandlerResult;
+  readonly onSelect?: (values: readonly string[], event: ComponentEvent) => HandlerResult;
   /** Option 要素 */
   readonly children?: DisactNode;
 }
@@ -143,6 +156,9 @@ export interface StringSelectProps extends SelectBaseProps {
  */
 export const StringSelect = createHost<StringSelectProps, APIStringSelectComponent>({
   name: "StringSelect",
+  events: {
+    select: { prop: "onSelect", args: (event) => [selectedValues(event.interaction), event] },
+  },
   serialize(node, context) {
     const { props } = node;
     const options = context.children(node, [Option], { min: 1, max: MAX_OPTIONS });
@@ -175,26 +191,26 @@ export const StringSelect = createHost<StringSelectProps, APIStringSelectCompone
 
 // ---------------------------------------------------------------- Auto-populated Selects
 
-interface AutoPopulatedSelectProps extends SelectBaseProps {
-  readonly onSelect?: (values: readonly string[]) => HandlerResult;
+interface AutoPopulatedSelectProps<Selected> extends SelectBaseProps {
+  readonly onSelect?: (selected: readonly Selected[], event: ComponentEvent) => HandlerResult;
 }
 
-export interface UserSelectProps extends AutoPopulatedSelectProps {
+export interface UserSelectProps extends AutoPopulatedSelectProps<SelectedUser> {
   /** 選択中のユーザー ID */
   readonly value?: readonly string[];
 }
 
-export interface RoleSelectProps extends AutoPopulatedSelectProps {
+export interface RoleSelectProps extends AutoPopulatedSelectProps<SelectedRole> {
   /** 選択中のロール ID */
   readonly value?: readonly string[];
 }
 
-export interface MentionableSelectProps extends AutoPopulatedSelectProps {
+export interface MentionableSelectProps extends AutoPopulatedSelectProps<SelectedMentionable> {
   /** 選択中のユーザーまたはロール */
   readonly value?: readonly { readonly id: string; readonly type: "user" | "role" }[];
 }
 
-export interface ChannelSelectProps extends AutoPopulatedSelectProps {
+export interface ChannelSelectProps extends AutoPopulatedSelectProps<SelectedChannel> {
   /** 選択中のチャンネル ID */
   readonly value?: readonly string[];
   /** 選択肢に含めるチャンネルの種類 */
@@ -206,6 +222,9 @@ export interface ChannelSelectProps extends AutoPopulatedSelectProps {
  */
 export const UserSelect = createHost<UserSelectProps, APIUserSelectComponent>({
   name: "UserSelect",
+  events: {
+    select: { prop: "onSelect", args: (event) => [selectedUsers(event.interaction), event] },
+  },
   serialize(node, context) {
     const { props } = node;
     checkSelectBase(context, node, props);
@@ -226,6 +245,9 @@ export const UserSelect = createHost<UserSelectProps, APIUserSelectComponent>({
  */
 export const RoleSelect = createHost<RoleSelectProps, APIRoleSelectComponent>({
   name: "RoleSelect",
+  events: {
+    select: { prop: "onSelect", args: (event) => [selectedRoles(event.interaction), event] },
+  },
   serialize(node, context) {
     const { props } = node;
     checkSelectBase(context, node, props);
@@ -246,6 +268,9 @@ export const RoleSelect = createHost<RoleSelectProps, APIRoleSelectComponent>({
  */
 export const MentionableSelect = createHost<MentionableSelectProps, APIMentionableSelectComponent>({
   name: "MentionableSelect",
+  events: {
+    select: { prop: "onSelect", args: (event) => [selectedMentionables(event.interaction), event] },
+  },
   serialize(node, context) {
     const { props } = node;
     checkSelectBase(context, node, props);
@@ -266,6 +291,9 @@ export const MentionableSelect = createHost<MentionableSelectProps, APIMentionab
  */
 export const ChannelSelect = createHost<ChannelSelectProps, APIChannelSelectComponent>({
   name: "ChannelSelect",
+  events: {
+    select: { prop: "onSelect", args: (event) => [selectedChannels(event.interaction), event] },
+  },
   serialize(node, context) {
     const { props } = node;
     checkSelectBase(context, node, props);
