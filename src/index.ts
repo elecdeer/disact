@@ -166,3 +166,11 @@ export type {
   StandardSchemaV1,
 } from "./modal/standard-schema.ts";
 export { type ModalHandle, type UseModalOptions, useModal } from "./modal/use-modal.ts";
+export { ConfirmButton, type ConfirmButtonProps } from "./ui/confirm-button.tsx";
+export {
+  AsyncPagedSelect,
+  type AsyncPagedSelectProps,
+  type LoadedPage,
+  PagedSelect,
+  type PagedSelectProps,
+} from "./ui/paged-select.tsx";
