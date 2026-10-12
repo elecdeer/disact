@@ -1,0 +1,87 @@
+# disact 設計メモ
+
+実装前に決めた設計方針をまとめる。実装で方針を変えた場合はこのファイルも更新する。
+
+## 基本モデル
+
+- 主なターゲットは Cloudflare Workers / Durable Objects 上の HTTP Interactions。Node.js でも動く
+- コンポーネントツリーはメモリに常駐させない。interaction が来るたびに、保存した props/state からツリーを描画し直す
+- handler（`onClick` など）のクロージャは保存しない。描画が props/state から決定的に決まるので、再描画すれば同じ handler が得られる
+- handler はツリー上の位置（path）で特定し、path を custom_id に入れる
+- React には依存しない。独自の `jsxImportSource` と軽量なレンダラーを持つ
+
+## 1 interaction の流れ
+
+```
+custom_id → instanceId / path / event を取り出す
+→ props/state を復元
+→ 描画して path の handler を見つける（lookup）
+→ handler を実行（setState はキューに積む）
+→ 更新を適用して再描画
+→ type 7 UPDATE_MESSAGE で応答
+→ state を保存
+```
+
+## JSX とコンポーネント
+
+- Discord の部品（`Button` / `ActionRow` / `Container` など）は関数コンポーネントではなく **host 要素**にする
+  - 小文字タグではなく、型付きの定数として export する（`export const Button: HostComponent<ButtonProps>`）
+  - シリアライズ、上限の検証、置き場所の検証、handler ID の割り当てはレンダラーがまとめて行う
+  - Discord の新しい部品のための逃げ道として `<Raw>` と `createHost()` を用意する
+- **ラベルは children で書く**（`<Button>+1</Button>`）。children に置けるのは文字列と数値だけで、連結して label にする
+- **`{}` で埋め込んだ文字列はデフォルトで Markdown エスケープする**。Markdown として解釈させるときは `<Md>` や `md` タグ付きテンプレートで明示する
+- `allowed_mentions` はデフォルトで何も許可しない
+- メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける
+- リストを描画するときは `key` を必須にする（開発時に警告）。path には index ではなく key を使い、データが変わったときに別の要素の handler を誤って実行しないようにする
+
+## レンダラーと hooks
+
+- async コンポーネントは**どの階層でも**使える。兄弟のコンポーネントは `Promise.all` で並列に描画する
+- **hook は最初の `await` より前に呼ぶ**。コンポーネントの同期的な部分が終わった時点で hook の文脈を閉じ、`await` の後に hook を呼んだら実行時エラーにする
+- スケジューラは持たない。handler の Promise が settle するまでを1つのトランザクションとし、その間の setState は batch する
+- render 中の setState は dirty フラグを立て、ツリー全体を収束するまで描画し直す（回数に上限を設け、超えたらエラー）
+- Context（`createContext` / `useContext`）を v1 に含める
+- 開発時のチェックは `createDisact({ dev: true })` で切り替える（Workers には `NODE_ENV` が無いため）
+
+## インタラクション
+
+- view ごとに `access: "invoker" | "anyone" | (interaction) => boolean` を指定できる。**既定は `"invoker"`**。権限のない人が操作したら ephemeral で拒否を返す
+- select は**制御コンポーネント**にする（`value` と `onSelect`）。`value` を省略した場合は、ライブラリが内部の state で直前の選択を保持する
+- handler の引数 `e` に、操作したユーザー・メンバー・guild・locale などを入れる。描画中は `useInteraction()` で同じ情報を取得できる。UserSelect などの値は解決済みのオブジェクトで渡す
+- instance ID は初回の描画時に短いランダム ID を生成する（初回応答の時点ではメッセージ ID が無いため）。custom_id、store のキー、DO の `idFromName` に使う
+- handler で例外が出た場合は ephemeral で汎用のエラーを返し、`onError` に渡す。state は保存しない
+- view のバージョン不一致や state の欠落は、ephemeral で「期限切れ」と返し、可能ならコンポーネントを disabled にして描画し直す
+
+## state の保存
+
+- props/state は `JsonValue` に限定する
+- state をシリアライズして custom_id（100文字）に収まれば埋め込み、収まらなければ `StateStore` に置いて参照だけを入れる
+- `StateStore` は差し替え可能にする（memory / Durable Object / KV など）。version による compare-and-set を持つ
+- Durable Object 版は 1 メッセージ = 1 DO にし、同じメッセージへの連打を直列化する
+
+## 応答と時間制限
+
+- handler や描画が遅い場合は自動で defer（type 5 / 6）し、続きを `waitUntil` で処理して webhook の PATCH で更新する
+- `flush()` で途中経過を明示的に表示できる。1回目は通常の応答、2回目以降は webhook の PATCH になる
+- `waitUntil`、`now()` は注入できるようにし、テストで制御できるようにする
+
+## modal
+
+- Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
+- `defineModal<Props, Values>(id, (props, fields) => <Modal>…</Modal>)` で中身を JSX で書く
+  - 第2引数の型付きフィールドコンポーネント（`TextInput` など）は `name` が `Values` のキーに制約され、値の型と `required` も型チェックされる
+  - フィールドの置き忘れだけは型で検出できないため、開発時に Proxy で検出する。Standard Schema を渡した場合は submit 時に検証する
+- フィールドの custom_id は `name` そのものにする。submit 時に modal を描画し直す必要はない
+- 親の view では `useModal(Modal, { onSubmit: (values, props, { reject }) => … })` で受け取る
+- `open()` は最初の応答より前に呼ぶ必要がある（`flush()` や自動 defer の後はエラー）
+- `reject(msg)` は入力値を保持したまま ephemeral のエラーと「再入力」ボタンを返す
+- view の外（スラッシュコマンド）からも `defineModal` を単体で開ける
+
+## 後回しにしたもの
+
+- Suspense（締め切りとの競争、fallback、PATCH での差し替え、version による上書き防止）
+- ErrorBoundary
+- リクエスト単位の `cache()`
+- lookup 時に対象の handler への経路だけを描画する最適化
+- 計装（ログ・トレース）の仕組み
+- スラッシュコマンドの定義と登録、i18n
