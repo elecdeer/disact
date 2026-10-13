@@ -55,3 +55,14 @@ DISCORD_PUBLIC_KEY=... PORT=3000 pnpm run dev:node
 ## Discord から届くようにする
 
 Developer Portal の「Interactions Endpoint URL」に、Bot の URL を設定します。ローカルで試す場合は、`cloudflared tunnel --url http://localhost:8787` などで公開 URL を作って設定します。
+
+## テスト
+
+[src/app.test.tsx](src/app.test.tsx) は、`disact/testing` の `renderView` で view をテストする例です。Discord にも Bot のサーバーにもつながずに、表示されている文字やボタンのラベルで部品を探して操作し、表示の変化を確かめます。
+
+```bash
+# リポジトリのルートで
+pnpm exec vp test --project examples
+```
+
+ブラウザで操作して確かめたい場合は、[シミュレータ](../../simulator/README.md)を使います。

@@ -55,6 +55,14 @@ export default defineConfig({
       },
       {
         extends: true,
+        // サンプルの Bot のテスト。renderView で view をテストする例を兼ねる
+        test: {
+          name: "examples",
+          include: ["examples/*/src/**/*.test.{ts,tsx}"],
+        },
+      },
+      {
+        extends: true,
         test: {
           name: "simulator",
           include: ["simulator/{src,ui}/**/*.test.{ts,tsx}"],

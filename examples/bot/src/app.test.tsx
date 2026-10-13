@@ -1,0 +1,108 @@
+import { renderView, TEST_USER } from "disact/testing";
+import { describe, expect, test } from "vite-plus/test";
+import { Counter, PrefecturePicker, Profile } from "./app.tsx";
+
+// renderView で view を描画し、表示されている文字やボタンのラベルで部品を探して操作する。
+// Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられる
+
+const OTHER_USER = { ...TEST_USER, id: "100000000000000002", username: "other" };
+
+describe("Counter", () => {
+  test("+1 と -1 で値が変わる", async () => {
+    const { screen, user } = await renderView(Counter, { label: "カウンター" });
+
+    await user.click("+1");
+    await user.click("+1");
+    await user.click("-1");
+
+    expect(screen.getByText(/^現在の値/)).toBe("現在の値: 1");
+  });
+
+  test("リセットは確認してから 0 に戻す", async () => {
+    const { screen, user } = await renderView(Counter, { label: "カウンター" });
+    await user.click("+1");
+
+    await user.click("リセット");
+    const confirming = {
+      value: screen.getByText(/^現在の値/),
+      buttons: [screen.queryButton("本当に実行する")?.label, screen.queryButton("やめる")?.label],
+    };
+    await user.click("本当に実行する");
+
+    expect({ confirming, after: screen.getByText(/^現在の値/) }).toStrictEqual({
+      confirming: { value: "現在の値: 1", buttons: ["本当に実行する", "やめる"] },
+      after: "現在の値: 0",
+    });
+  });
+
+  test("コマンドを実行した人以外が押しても値は変わらず、その人にだけエラーが届く", async () => {
+    const { screen, user } = await renderView(Counter, { label: "カウンター" });
+
+    await user.click("+1", { as: OTHER_USER });
+
+    expect({ value: screen.getByText(/^現在の値/), ephemerals: screen.ephemerals() }).toStrictEqual(
+      {
+        value: "現在の値: 0",
+        ephemerals: ["このメッセージを操作できるのは、コマンドを実行した人だけです。"],
+      },
+    );
+  });
+});
+
+describe("PrefecturePicker", () => {
+  test("▶ で次のページに移り、選んだ都道府県を表示する", async () => {
+    const { screen, user } = await renderView(PrefecturePicker, {});
+
+    await user.click("▶");
+    const page = screen.getSelect(/^都道府県/);
+    await user.select(page, ["沖縄県"]);
+
+    expect({
+      placeholder: page.placeholder,
+      hasOkinawa: page.options.some((option) => option.label === "沖縄県"),
+      selected: screen.getByText(/^選択中/),
+    }).toStrictEqual({
+      placeholder: "都道府県（2/2）",
+      hasOkinawa: true,
+      selected: "選択中: 沖縄県",
+    });
+  });
+});
+
+describe("Profile", () => {
+  test("編集する前は、操作したユーザーの表示名を出す", async () => {
+    const { screen } = await renderView(Profile, {});
+
+    expect(screen.texts()).toStrictEqual([
+      `### ${TEST_USER.global_name}`,
+      "（自己紹介はまだありません）",
+      "-# disact のサンプル",
+    ]);
+  });
+
+  test("modal で入力した内容を表示する", async () => {
+    const { screen, user } = await renderView(Profile, {});
+
+    await user.click("編集");
+    const title = screen.modal?.title;
+    await user.submitModal({ nickname: "ねこ", bio: "よろしく" });
+
+    expect({ title, texts: screen.texts().slice(0, 2), opened: screen.modal }).toStrictEqual({
+      title: "プロフィールを編集",
+      texts: ["### ねこ", "よろしく"],
+      opened: undefined,
+    });
+  });
+
+  test("ニックネームが空白だけなら受け付けず、表示を変えない", async () => {
+    const { screen, user } = await renderView(Profile, {});
+
+    await user.click("編集");
+    await user.submitModal({ nickname: "  ", bio: undefined });
+
+    expect({ name: screen.texts()[0], ephemerals: screen.ephemerals() }).toStrictEqual({
+      name: `### ${TEST_USER.global_name}`,
+      ephemerals: ["ニックネームを入力してください"],
+    });
+  });
+});
