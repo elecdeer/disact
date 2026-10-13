@@ -429,3 +429,5 @@ export {
   type Screen,
   type UserEvents,
 } from "./render-view.ts";
+// シミュレータなどのデバッグ用に、custom_id の中身を読めるようにする
+export { type CustomIdData, decodeCustomId, isDisactCustomId } from "../runtime/custom-id.ts";

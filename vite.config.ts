@@ -57,7 +57,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "simulator",
-          include: ["simulator/src/**/*.test.{ts,tsx}"],
+          include: ["simulator/{src,ui}/**/*.test.{ts,tsx}"],
         },
       },
     ],

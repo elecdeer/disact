@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import type { SimState } from "../src/shared/types.ts";
-import { renderMarkdown } from "./markdown.ts";
+import { useInspect } from "./inspector.tsx";
+import { Markdown } from "./markdown.tsx";
 
 /** コンポーネントの JSON（Discord の形そのまま） */
 type Json = Record<string, unknown>;
@@ -17,13 +18,40 @@ const isJson = (value: unknown): value is Json =>
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-const BUTTON_CLASSES: Readonly<Record<number, string>> = {
+export type ButtonVariant = "primary" | "secondary" | "success" | "danger";
+
+const BUTTON_VARIANTS: Readonly<Record<ButtonVariant, string>> = {
+  primary: "bg-primary hover:bg-primary/85",
+  secondary: "bg-secondary hover:bg-secondary/85",
+  success: "bg-success hover:bg-success/85",
+  danger: "bg-danger hover:bg-danger/85",
+};
+
+/**
+ * Discord のボタンの見た目のクラス。
+ */
+export const buttonClass = (variant: ButtonVariant): string =>
+  `inline-flex min-h-8 items-center gap-1 rounded-sm px-4 py-0.5 text-sm font-medium text-white no-underline transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON_VARIANTS[variant]}`;
+
+const BUTTON_STYLES: Readonly<Record<number, ButtonVariant>> = {
   1: "primary",
   2: "secondary",
   3: "success",
   4: "danger",
   5: "secondary",
   6: "primary",
+};
+
+/**
+ * 右クリックで custom_id を解読パネルに開くハンドラを作る。
+ */
+const useInspectOnContextMenu = (customId: string | undefined) => {
+  const inspect = useInspect();
+  return (event: MouseEvent) => {
+    if (customId === undefined) return;
+    event.preventDefault();
+    inspect(customId);
+  };
 };
 
 /**
@@ -35,16 +63,8 @@ const emojiOf = (value: unknown): string => {
   return value.id === undefined || value.id === null ? name : `:${name}:`;
 };
 
-/**
- * Markdown のテキスト。
- */
-export const Markdown = (props: { source: string; state: SimState }): ReactNode => (
-  // renderMarkdown は先に HTML をエスケープしてから書式を当てる
-  <div
-    className="markdown"
-    dangerouslySetInnerHTML={{ __html: renderMarkdown(props.source, props.state) }}
-  />
-);
+const SELECT_CLASS =
+  "w-full max-w-[400px] rounded border border-surface-darker bg-surface-darker p-2 text-sm text-fg disabled:opacity-50";
 
 /**
  * セレクトメニュー。複数選べるものは、選んでから「決定」で送る。
@@ -93,15 +113,18 @@ const Select = (props: { component: Json; state: SimState; interact: Interact })
   ]);
   const [selected, setSelected] = useState<string[]>([...defaults]);
   const customId = str(component.custom_id) ?? "";
+  const onContextMenu = useInspectOnContextMenu(customId);
   const disabled = component.disabled === true;
   const placeholder = str(component.placeholder) ?? "選択してください";
 
   if (max <= 1) {
     return (
       <select
-        className="select"
+        className={SELECT_CLASS}
         disabled={disabled}
         value={[...defaults][0] ?? ""}
+        title="右クリックで custom_id を解読"
+        onContextMenu={onContextMenu}
         onChange={(event) => props.interact(customId, type, [event.target.value])}
       >
         <option value="" disabled>
@@ -116,14 +139,19 @@ const Select = (props: { component: Json; state: SimState; interact: Interact })
     );
   }
   return (
-    <div className="multi-select">
-      <div className="placeholder">
+    <div
+      className={`${SELECT_CLASS} flex flex-col gap-1`}
+      title="右クリックで custom_id を解読"
+      onContextMenu={onContextMenu}
+    >
+      <div className="text-muted">
         {placeholder}（最大 {max} 個）
       </div>
       {options.map((option) => (
-        <label key={option.value}>
+        <label key={option.value} className="flex items-center gap-2">
           <input
             type="checkbox"
+            className="accent-primary"
             disabled={disabled}
             checked={selected.includes(option.value)}
             onChange={(event) =>
@@ -139,13 +167,48 @@ const Select = (props: { component: Json; state: SimState; interact: Interact })
       ))}
       <button
         type="button"
-        className="button primary"
+        className={`${buttonClass("primary")} self-start`}
         disabled={disabled}
         onClick={() => props.interact(customId, type, selected)}
       >
         決定
       </button>
     </div>
+  );
+};
+
+/**
+ * ボタン。
+ */
+const Button = (props: { component: Json; interact: Interact }): ReactNode => {
+  const { component } = props;
+  const style = typeof component.style === "number" ? component.style : 2;
+  const label = `${emojiOf(component.emoji)} ${str(component.label) ?? ""}`.trim();
+  const customId = str(component.custom_id);
+  const onContextMenu = useInspectOnContextMenu(customId);
+  if (style === 5) {
+    return (
+      <a
+        className={buttonClass("secondary")}
+        href={str(component.url)}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {label} ↗
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={buttonClass(BUTTON_STYLES[style] ?? "secondary")}
+      disabled={component.disabled === true}
+      title="右クリックで custom_id を解読"
+      onContextMenu={onContextMenu}
+      onClick={() => props.interact(customId ?? "", 2)}
+    >
+      {label}
+    </button>
   );
 };
 
@@ -167,33 +230,9 @@ export const ComponentView = (props: {
 
   switch (component.type) {
     case 1:
-      return <div className="action-row">{children(component.components)}</div>;
-    case 2: {
-      const style = typeof component.style === "number" ? component.style : 2;
-      const label = `${emojiOf(component.emoji)} ${str(component.label) ?? ""}`.trim();
-      if (style === 5) {
-        return (
-          <a
-            className="button secondary"
-            href={str(component.url)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {label} ↗
-          </a>
-        );
-      }
-      return (
-        <button
-          type="button"
-          className={`button ${BUTTON_CLASSES[style] ?? "secondary"}`}
-          disabled={component.disabled === true}
-          onClick={() => interact(str(component.custom_id) ?? "", 2)}
-        >
-          {label}
-        </button>
-      );
-    }
+      return <div className="my-1 flex flex-wrap gap-2">{children(component.components)}</div>;
+    case 2:
+      return <Button component={component} interact={interact} />;
     case 3:
     case 5:
     case 6:
@@ -202,9 +241,9 @@ export const ComponentView = (props: {
       return <Select component={component} state={state} interact={interact} />;
     case 9:
       return (
-        <div className="section">
-          <div className="section-body">{children(component.components)}</div>
-          <div className="section-accessory">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex-1">{children(component.components)}</div>
+          <div className="shrink-0">
             <ComponentView component={component.accessory} state={state} interact={interact} />
           </div>
         </div>
@@ -214,19 +253,20 @@ export const ComponentView = (props: {
     case 11:
       return (
         <img
-          className="thumbnail"
+          className="size-20 rounded object-cover"
           src={str(isJson(component.media) ? component.media.url : undefined)}
           alt={str(component.description) ?? ""}
         />
       );
     case 12:
       return (
-        <div className="gallery">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-1">
           {list(component.items)
             .filter(isJson)
             .map((item, index) => (
               <img
                 key={index}
+                className="w-full rounded"
                 src={str(isJson(item.media) ? item.media.url : undefined)}
                 alt={str(item.description) ?? ""}
               />
@@ -235,17 +275,21 @@ export const ComponentView = (props: {
       );
     case 13:
       return (
-        <div className="file">
+        <div className="rounded bg-surface-dark p-2">
           📎 {str(isJson(component.file) ? component.file.url : undefined)}
         </div>
       );
     case 14:
-      return <hr className={component.divider === false ? "separator hidden" : "separator"} />;
+      return (
+        <hr
+          className={`w-full border-t ${component.divider === false ? "border-transparent" : "border-secondary"} ${component.spacing === 2 ? "my-3" : "my-1"}`}
+        />
+      );
     case 17: {
       const color = typeof component.accent_color === "number" ? component.accent_color : undefined;
       return (
         <div
-          className="container"
+          className="my-1 flex flex-col gap-2 rounded-lg border border-l-4 border-surface-darker/60 border-l-secondary bg-surface-dark px-4 py-3"
           style={{
             borderLeftColor:
               color === undefined ? undefined : `#${color.toString(16).padStart(6, "0")}`,
@@ -256,6 +300,10 @@ export const ComponentView = (props: {
       );
     }
     default:
-      return <div className="unknown">未対応のコンポーネント（type {String(component.type)}）</div>;
+      return (
+        <div className="text-xs text-danger">
+          未対応のコンポーネント（type {String(component.type)}）
+        </div>
+      );
   }
 };

@@ -133,11 +133,14 @@ custom_id → instanceId / path / event を取り出す
 
 ## シミュレータ（`simulator/`）
 
-- Discord API のモックとして動く Node.js のサーバーと、React + Vite の UI からなる（詳しくは simulator/README.md）
+- Discord API のモックと、React + Tailwind CSS の UI からなる（詳しくは simulator/README.md）
+- サーバーは Vite のプラグインとして実装し、開発サーバー（`vp dev`）とプレビューサーバー（`vp preview`）のミドルウェアで動かす。別のサーバーや tsx を用意せずに済み、サーバー側のコードを変えると Vite が再起動する
 - Bot とは HTTP で接続する。シミュレータが署名した interaction を Bot の Interactions Endpoint に送り、Bot は本番と同じコードのまま、公開鍵と `rest.baseUrl` だけを差し替える。Workers や Durable Object を含めて本番と同じ経路で動く
 - Bot が使う Discord API（コマンドの登録、webhook での編集・削除・追加のメッセージ、callback）を本物と同じパスで受ける
-- 状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は SSE で UI に送る。操作するユーザーを切り替えられる
-- 開発時は Vite をミドルウェアとして同じプロセスで動かし、本番はビルドした UI を配信する
+- UI とのやり取りは oRPC にする。状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は event iterator で送り、操作は zod で検証してから処理する。操作するユーザーを切り替えられる
+- Markdown は discord-markdown-parser（Discord と同じ simple-markdown ベース）で構文木にして React で描画する。箇条書きは行内のパーサーで扱えないため、独自のルールを足す
+- ログの JSON は shiki で色付けする（JSON の文法とテーマだけを読み込む）
+- custom_id は `disact/testing` の `decodeCustomId` で解読し、view・バージョン・埋め込まれた props と state を表示する。ログの custom_id を押すか、メッセージの部品を右クリックするか、貼り付けて開く
 
 ## 後回しにしたもの
 

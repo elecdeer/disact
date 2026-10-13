@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import type { SimModal, SimModalValue, SimState } from "../src/shared/types.ts";
-import { Markdown } from "./components.tsx";
+import { buttonClass } from "./components.tsx";
+import { Markdown } from "./markdown.tsx";
 
 type Json = Record<string, unknown>;
 
@@ -8,6 +9,9 @@ const isJson = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+const INPUT_CLASS =
+  "rounded border border-surface-darker bg-surface-darker p-2 text-fg outline-none focus:border-primary";
 
 /** 選択肢の JSON（StringSelect・RadioGroup・CheckboxGroup） */
 const optionsOf = (component: Json) =>
@@ -64,6 +68,7 @@ const Field = (props: {
     case 4:
       return component.style === 2 ? (
         <textarea
+          className={`${INPUT_CLASS} min-h-24 resize-y`}
           value={typeof value === "string" ? value : ""}
           placeholder={str(component.placeholder)}
           maxLength={typeof component.max_length === "number" ? component.max_length : undefined}
@@ -71,6 +76,7 @@ const Field = (props: {
         />
       ) : (
         <input
+          className={INPUT_CLASS}
           value={typeof value === "string" ? value : ""}
           placeholder={str(component.placeholder)}
           maxLength={typeof component.max_length === "number" ? component.max_length : undefined}
@@ -79,11 +85,12 @@ const Field = (props: {
       );
     case 21:
       return (
-        <div className="choices">
+        <div className="flex flex-col gap-1">
           {optionsOf(component).map((option) => (
-            <label key={option.value}>
+            <label key={option.value} className="flex items-center gap-2">
               <input
                 type="radio"
+                className="accent-primary"
                 checked={value === option.value}
                 onChange={() => onChange(option.value)}
               />
@@ -94,9 +101,10 @@ const Field = (props: {
       );
     case 23:
       return (
-        <label className="choices">
+        <label className="flex items-center gap-2">
           <input
             type="checkbox"
+            className="accent-primary"
             checked={value === true}
             onChange={(event) => onChange(event.target.checked)}
           />
@@ -105,7 +113,7 @@ const Field = (props: {
       );
     case 19:
       return (
-        <div className="note">
+        <div className="text-xs text-muted">
           ファイルのアップロードはシミュレータでは未対応です（空で送信します）
         </div>
       );
@@ -129,11 +137,12 @@ const Field = (props: {
             ];
       const limit = component.type === 22 ? Math.max(max, options.length) : max;
       return (
-        <div className="choices">
+        <div className="flex flex-col gap-1">
           {options.map((option) => (
-            <label key={option.value}>
+            <label key={option.value} className="flex items-center gap-2">
               <input
                 type="checkbox"
+                className="accent-primary"
                 checked={values.includes(option.value)}
                 onChange={(event) => toggle(option.value, event.target.checked, limit)}
               />
@@ -167,15 +176,15 @@ export const ModalDialog = (props: {
   );
 
   return (
-    <div className="modal-backdrop">
+    <div className="fixed inset-0 flex items-center justify-center bg-black/70">
       <form
-        className="modal"
+        className="flex max-h-[90vh] w-[440px] flex-col gap-3 overflow-y-auto rounded-lg bg-surface p-4 shadow-2xl"
         onSubmit={(event) => {
           event.preventDefault();
           props.onSubmit(values);
         }}
       >
-        <h2>{props.modal.title}</h2>
+        <h2 className="m-0 text-xl font-semibold">{props.modal.title}</h2>
         {props.modal.components.filter(isJson).map((row, index) => {
           if (row.type === 10) {
             return <Markdown key={index} source={str(row.content) ?? ""} state={props.state} />;
@@ -185,13 +194,13 @@ export const ModalDialog = (props: {
           const customId = str(component.custom_id) ?? "";
           const required = component.required !== false && component.type !== 23;
           return (
-            <div key={customId} className="field">
-              <div className="label">
+            <div key={customId} className="flex flex-col gap-1">
+              <div className="text-xs font-bold uppercase">
                 {str(row.label)}
-                {required ? <span className="required"> *</span> : null}
+                {required ? <span className="text-danger"> *</span> : null}
               </div>
               {str(row.description) === undefined ? null : (
-                <div className="description">{str(row.description)}</div>
+                <div className="text-xs text-muted">{str(row.description)}</div>
               )}
               <Field
                 component={component}
@@ -202,11 +211,11 @@ export const ModalDialog = (props: {
             </div>
           );
         })}
-        <div className="modal-actions">
-          <button type="button" className="button secondary" onClick={props.onClose}>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={buttonClass("secondary")} onClick={props.onClose}>
             キャンセル
           </button>
-          <button type="submit" className="button primary">
+          <button type="submit" className={buttonClass("primary")}>
             送信
           </button>
         </div>

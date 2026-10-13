@@ -78,29 +78,33 @@ export interface SimState {
   readonly logs: readonly SimLogEntry[];
 }
 
-/** modal の入力欄に入れる値 */
-export type SimModalValue = string | readonly string[] | boolean | undefined;
+/** custom_id を読み取った結果 */
+export type CustomIdInspection = {
+  /** Discord が数える長さ（コードポイントの数）。上限は 100 */
+  readonly length: number;
+} & (
+  | {
+      readonly kind: "disact";
+      readonly view: string;
+      readonly version: string;
+      /** handler の位置とイベントのハッシュ（元には戻せない） */
+      readonly handler: string;
+      readonly payload:
+        | {
+            readonly storage: "inline";
+            /** 埋め込まれた props と state を JSON にしたもの */
+            readonly snapshotJson: string;
+          }
+        | {
+            readonly storage: "store";
+            /** Bot の StateStore に保存された view の ID */
+            readonly instanceId: string;
+          };
+    }
+  /** disact の custom_id の形をしているが読めない（古い形式や壊れたもの） */
+  | { readonly kind: "unreadable" }
+  /** disact が作ったものではない（modal の入力欄の name など） */
+  | { readonly kind: "other" }
+);
 
-/** UI からサーバーへの操作 */
-export type SimAction =
-  | {
-      readonly kind: "command";
-      readonly userId: string;
-      readonly channelId: string;
-      readonly name: string;
-    }
-  | {
-      readonly kind: "component";
-      readonly userId: string;
-      readonly messageId: string;
-      readonly customId: string;
-      readonly componentType: number;
-      readonly values?: readonly string[];
-    }
-  | {
-      readonly kind: "modal-submit";
-      readonly userId: string;
-      readonly values: Readonly<Record<string, SimModalValue>>;
-    }
-  | { readonly kind: "modal-close"; readonly userId: string }
-  | { readonly kind: "reset" };
+export type { SimAction, SimModalValue } from "./action.ts";
