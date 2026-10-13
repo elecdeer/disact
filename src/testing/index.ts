@@ -1,4 +1,5 @@
 import {
+  type APIChatInputApplicationCommandInteraction,
   type APIComponentInLabel,
   type APIInteractionDataResolved,
   type APIInteractionResponse,
@@ -131,6 +132,34 @@ export const createComponentInteraction = (
   return init.guildId === undefined
     ? { ...common, data: dataTyped, user }
     : { ...common, data: dataTyped, guild_id: init.guildId, member: { user, ...MEMBER_FIELDS } };
+};
+
+export interface CommandInteractionInit {
+  /** コマンド名 */
+  readonly name: string;
+  /** コマンドを実行したユーザー。省略時は TEST_USER */
+  readonly user?: APIUser;
+  readonly guildId?: string;
+  readonly locale?: Locale;
+  /** interaction token。省略時は "test-token" */
+  readonly token?: string;
+}
+
+/**
+ * テスト用に、スラッシュコマンドの interaction を組み立てる。
+ */
+export const createCommandInteraction = (
+  init: CommandInteractionInit,
+): APIChatInputApplicationCommandInteraction => {
+  const user = init.user ?? TEST_USER;
+  const common = {
+    ...interactionCommon(init.locale, init.token),
+    type: 2,
+    data: { id: "700000000000000001", name: init.name, type: 1 },
+  } satisfies Partial<APIChatInputApplicationCommandInteraction>;
+  return init.guildId === undefined
+    ? { ...common, user }
+    : { ...common, guild_id: init.guildId, member: { user, ...MEMBER_FIELDS } };
 };
 
 /** modal の入力欄に入れる値。TextInput と RadioGroup は文字列、選択系は値の配列、Checkbox は真偽値 */

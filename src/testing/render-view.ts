@@ -16,6 +16,7 @@ import { createBackgroundTasks } from "../runtime/background.ts";
 import { createMemoryStateStore } from "../runtime/store.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 import {
+  createCommandInteraction,
   createComponentInteraction,
   createModalSubmitInteraction,
   type ModalInputValue,
@@ -179,7 +180,12 @@ export const renderView = async <P extends object>(
     if (response.type === 9) modal = response.data;
   };
 
+  // 本物の reply と同じく、コマンドへの応答なら最初の描画でも useInteraction() で実行したユーザーが取れるようにする
   message = await app.renderMessage(view, props, {
+    interaction:
+      invoker === undefined
+        ? undefined
+        : createCommandInteraction({ name: view.name, user: invoker, guildId, token: nextToken() }),
     deadline: Date.now() + DEFAULT_DEFER_AFTER_MS - SUSPENSE_MARGIN_MS,
     onUpdate: async (updated) => applyEdit(updated),
     waitUntil: tasks.waitUntil,

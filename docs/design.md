@@ -125,6 +125,7 @@ custom_id → instanceId / path / event を取り出す
 ## テスト用ライブラリ（`disact/testing`）
 
 - `renderView(View, props, options)` で view を描画し、react-testing-library のように表示内容で部品を探して操作・検証できる
+  - 最初の描画は、本物の reply と同じくスラッシュコマンドの interaction（実行したのは `invoker`）を渡して行う。`useInteraction()` で実行したユーザーが取れる。`invoker: null` ならコマンドへの応答でないメッセージとして描画する
   - `screen`: `getByText` / `queryByText` / `findByText`、`getButton` / `findButton`、`getSelect`、`texts()`、`ephemerals()`、`modal`、`debug()`
   - `user`: `click` / `select` / `submitModal` / `closeModal`。応答が返った時点で戻り、その後の更新は `findBy...` か `settle()` で待つ
   - 見つからなければ、`debug()` の出力（メッセージの構造）を含めた例外にする

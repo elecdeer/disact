@@ -14,6 +14,7 @@ import {
   TextDisplay,
   Thumbnail,
   useModal,
+  useInteraction,
   useState,
 } from "../index.ts";
 import type { DisactNode } from "../core/element.ts";
@@ -221,5 +222,24 @@ describe("renderView", () => {
       texts: ["みかん"],
       opened: undefined,
     });
+  });
+
+  test("最初の描画でも、useInteraction でコマンドを実行したユーザーが取れる", async () => {
+    const Greeting = defineView("greeting", () => {
+      const { user } = useInteraction();
+      return <TextDisplay>こんにちは、{user?.username ?? "だれか"}</TextDisplay>;
+    });
+
+    const [byInvoker, byOther, notCommand] = await Promise.all([
+      renderView(Greeting, {}),
+      renderView(Greeting, {}, { invoker: OTHER_USER }),
+      renderView(Greeting, {}, { invoker: null }),
+    ]);
+
+    expect([byInvoker, byOther, notCommand].map(({ screen }) => screen.texts())).toStrictEqual([
+      ["こんにちは、tester"],
+      ["こんにちは、other"],
+      ["こんにちは、だれか"],
+    ]);
   });
 });
