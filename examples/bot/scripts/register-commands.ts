@@ -9,6 +9,11 @@ const commands = [
   { name: "counter", description: "ボタンで数を数えます", type: 1 },
   { name: "prefecture", description: "都道府県をページ送りで選びます", type: 1 },
   { name: "profile", description: "modal でプロフィールを編集します", type: 1 },
+  {
+    name: "status",
+    description: "時間のかかる取得や失敗を Suspense と ErrorBoundary で扱います",
+    type: 1,
+  },
 ];
 
 // シミュレータに登録するときは DISCORD_API_BASE_URL にその URL を設定する

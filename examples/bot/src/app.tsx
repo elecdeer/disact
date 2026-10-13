@@ -7,6 +7,8 @@ import {
   createInteractionHandler,
   defineModal,
   defineView,
+  type DisactNode,
+  ErrorBoundary,
   type InteractionHandler,
   Modal,
   mdText,
@@ -14,6 +16,7 @@ import {
   Section,
   Separator,
   type StateStore,
+  Suspense,
   TextDisplay,
   useInteraction,
   useModal,
@@ -146,6 +149,75 @@ export const Profile = defineView({ name: "profile", storage: "store" }, () => {
 });
 
 /**
+ * 指定した時間だけ待つ。外部の API からデータを取得する代わりに使う。
+ */
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 外部の API からデータを取得する代わりの async コンポーネント。
+// async コンポーネントは await してから要素を返せば、そのまま描画できる
+
+/** すぐに取得できるデータ */
+const MemberCount = async (props: { delayMs: number }): Promise<DisactNode> => {
+  await sleep(props.delayMs);
+  return <TextDisplay>👥 メンバー: 42 人</TextDisplay>;
+};
+
+/** 取得に時間がかかるデータ */
+const MessageStats = async (props: { delayMs: number }): Promise<DisactNode> => {
+  await sleep(props.delayMs);
+  return <TextDisplay>💬 直近 24 時間の発言: 1,234 件</TextDisplay>;
+};
+
+/** 失敗することがあるデータ。この例では、1 回目の取得は必ず失敗する */
+const Weather = async (props: { delayMs: number; attempt: number }): Promise<DisactNode> => {
+  await sleep(props.delayMs);
+  if (props.attempt === 0) throw new Error("天気の API が応答しませんでした");
+  return <TextDisplay>☀️ 東京: 晴れ 22℃</TextDisplay>;
+};
+
+/**
+ * Suspense と ErrorBoundary の例。delayMs はデータの取得にかかる時間の目安（テストでは短くする）
+ */
+export const ServerStatus = defineView("status", (props: { delayMs: number }) => {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <Container accentColor={0x23a55a}>
+      <TextDisplay>{mdText`## サーバーの状態`}</TextDisplay>
+      {/* 応答の期限までに取得できれば、fallback は表示せずに最初の応答に含める */}
+      <Suspense fallback={<TextDisplay>👥 メンバー数を取得中…</TextDisplay>}>
+        <MemberCount delayMs={props.delayMs} />
+      </Suspense>
+      {/* timeout を過ぎたら fallback で先に応答し、取得できたらメッセージを編集して差し替える */}
+      <Suspense
+        timeout={props.delayMs / 2}
+        fallback={<TextDisplay>💬 直近 24 時間の発言を集計中…</TextDisplay>}
+      >
+        <MessageStats delayMs={props.delayMs * 4} />
+      </Suspense>
+      {/* 取得に失敗したら、エラーと再試行のボタンを表示する。再試行で state が変わると描画し直す */}
+      <Suspense fallback={<TextDisplay>☀️ 天気を取得中…</TextDisplay>}>
+        <ErrorBoundary
+          fallback={(error) => (
+            <>
+              <TextDisplay>
+                ⚠️ 天気を取得できませんでした:{" "}
+                {error instanceof Error ? error.message : "不明なエラー"}
+              </TextDisplay>
+              <ActionRow>
+                <Button onClick={() => setAttempt((count) => count + 1)}>再試行</Button>
+              </ActionRow>
+            </>
+          )}
+          onError={(error) => console.warn(error)}
+        >
+          <Weather delayMs={props.delayMs} attempt={attempt} />
+        </ErrorBoundary>
+      </Suspense>
+    </Container>
+  );
+});
+
+/**
  * Bot の interaction handler を作る。Workers と Node.js で共通。
  */
 export const createBot = (options: {
@@ -156,7 +228,7 @@ export const createBot = (options: {
 }): InteractionHandler => {
   const rest = options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl };
   const app = createDisact({
-    views: [Counter, PrefecturePicker, Profile],
+    views: [Counter, PrefecturePicker, Profile, ServerStatus],
     store: options.store,
     rest,
     onError: (error) => console.error(error),
@@ -169,6 +241,7 @@ export const createBot = (options: {
       counter: (_, { reply }) => reply(Counter, { label: "カウンター" }),
       prefecture: (_, { reply }) => reply(PrefecturePicker, {}),
       profile: (_, { reply }) => reply(Profile, {}, { ephemeral: true }),
+      status: (_, { reply }) => reply(ServerStatus, { delayMs: 1000 }),
     },
   });
 };

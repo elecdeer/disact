@@ -1,6 +1,6 @@
 import { renderView, TEST_USER } from "disact/testing";
 import { describe, expect, test } from "vite-plus/test";
-import { Counter, PrefecturePicker, Profile } from "./app.tsx";
+import { Counter, PrefecturePicker, Profile, ServerStatus } from "./app.tsx";
 
 // renderView で view を描画し、表示されている文字やボタンのラベルで部品を探して操作する。
 // Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられる
@@ -104,5 +104,39 @@ describe("Profile", () => {
       name: `### ${TEST_USER.global_name}`,
       ephemerals: ["ニックネームを入力してください"],
     });
+  });
+});
+
+describe("ServerStatus", () => {
+  // 取得にかかる時間を短くして、テストを速く終わらせる
+  const DELAY_MS = 20;
+
+  test("時間のかかる集計は、先に「集計中」で表示し、できしだい差し替える", async () => {
+    const { screen } = await renderView(ServerStatus, { delayMs: DELAY_MS });
+    const first = screen.texts();
+
+    const stats = await screen.findByText(/^💬 直近 24 時間の発言: /);
+
+    expect({ first, stats }).toStrictEqual({
+      first: [
+        "## サーバーの状態",
+        "👥 メンバー: 42 人",
+        "💬 直近 24 時間の発言を集計中…",
+        "⚠️ 天気を取得できませんでした: 天気の API が応答しませんでした",
+      ],
+      stats: "💬 直近 24 時間の発言: 1,234 件",
+    });
+  });
+
+  test("天気の取得に失敗したらエラーと再試行のボタンを出し、再試行すると表示する", async () => {
+    const { screen, user, settle } = await renderView(ServerStatus, { delayMs: DELAY_MS });
+
+    await user.click("再試行");
+    await settle();
+
+    expect({
+      weather: screen.getByText(/^☀️/),
+      retry: screen.queryButton("再試行"),
+    }).toStrictEqual({ weather: "☀️ 東京: 晴れ 22℃", retry: undefined });
   });
 });
