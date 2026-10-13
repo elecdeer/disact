@@ -362,6 +362,28 @@ describe("createDisact", () => {
       expect(response?.type).toBe(4);
     });
 
+    test("形式の古い custom_id は期限切れとして返す", async () => {
+      const app = createDisact({ views: [Counter] });
+      const message = await app.renderMessage(Counter, { label: "x" });
+
+      const response = await app.dispatchComponent(
+        createComponentInteraction({
+          customId: "d1:counter:0:abc1234:i:W3t9LHt9XQ",
+          componentType: 2,
+          message,
+        }),
+      );
+
+      expect(response).toStrictEqual({
+        type: 4,
+        data: {
+          content: "このメッセージの操作は期限切れです。もう一度コマンドを実行してください。",
+          flags: 64,
+          allowed_mentions: { parse: [] },
+        },
+      });
+    });
+
     test("disact が作った custom_id でなければ undefined を返す", async () => {
       const app = createDisact({ views: [Counter] });
       const message = await app.renderMessage(Counter, { label: "x" });

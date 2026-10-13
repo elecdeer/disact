@@ -79,6 +79,16 @@ export const encodeCustomId = (data: CustomIdData): string | undefined => {
   return id.length <= MAX_CUSTOM_ID_LENGTH ? id : undefined;
 };
 
+/** disact が作った custom_id の形（形式のバージョンは問わない） */
+const DISACT_CUSTOM_ID_PATTERN = /^d\d+:[A-Za-z0-9_-]{1,32}:/;
+
+/**
+ * disact が作った custom_id かどうかを判定する。古い形式や壊れたものも含む。
+ * decodeCustomId で読めないが disact のものである場合に、期限切れとして扱うために使う。
+ */
+export const isDisactCustomId = (customId: string): boolean =>
+  DISACT_CUSTOM_ID_PATTERN.test(customId);
+
 /**
  * custom_id を読み取る。disact が作ったものでなければ undefined を返す。
  */

@@ -19,6 +19,7 @@ import {
   decodeCustomId,
   encodeCustomId,
   handlerId,
+  isDisactCustomId,
   shortId,
   type ViewSnapshot,
 } from "./custom-id.ts";
@@ -461,8 +462,12 @@ export const createDisact = (options: DisactOptions): Disact => {
     },
 
     dispatchComponent: async (interaction, dispatchOptions = {}) => {
-      const data = decodeCustomId(interaction.data.custom_id);
-      if (data === undefined) return undefined;
+      const customId = interaction.data.custom_id;
+      const data = decodeCustomId(customId);
+      if (data === undefined) {
+        // 形式の古い custom_id など、disact のものだが読めない場合は期限切れとして返す
+        return isDisactCustomId(customId) ? ephemeralResponse(messages.expired) : undefined;
+      }
       return run(
         interaction,
         (responder) => processComponent(interaction, data, responder),
@@ -471,8 +476,12 @@ export const createDisact = (options: DisactOptions): Disact => {
     },
 
     dispatchModalSubmit: async (interaction, dispatchOptions = {}) => {
-      const data = decodeCustomId(interaction.data.custom_id);
-      if (data === undefined) return undefined;
+      const customId = interaction.data.custom_id;
+      const data = decodeCustomId(customId);
+      if (data === undefined) {
+        // 形式の古い custom_id など、disact のものだが読めない場合は期限切れとして返す
+        return isDisactCustomId(customId) ? ephemeralResponse(messages.expired) : undefined;
+      }
       return run(
         interaction,
         (responder) => processModalSubmit(interaction, data, responder),
@@ -481,6 +490,14 @@ export const createDisact = (options: DisactOptions): Disact => {
     },
   };
 };
+
+/**
+ * 操作したユーザーにだけ見えるテキストの応答を作る。
+ */
+const ephemeralResponse = (content: string): APIInteractionResponse => ({
+  type: 4,
+  data: { content, flags: 1 << 6, allowed_mentions: { parse: [] } },
+});
 
 /**
  * useModal の ID から、modal の custom_id に入れる識別子を作る。
