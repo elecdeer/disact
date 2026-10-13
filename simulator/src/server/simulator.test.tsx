@@ -266,3 +266,101 @@ describe("シミュレータと disact の Bot", () => {
     );
   });
 });
+
+describe("Bot が応答しなかったとき", () => {
+  /**
+   * 応答を順に返す偽の Bot につないだシミュレータを作る。
+   */
+  const setupFailing = (
+    responses: readonly ((signal: AbortSignal | undefined) => Promise<Response>)[],
+    options: { responseTimeoutMs?: number } = {},
+  ) => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    let count = 0;
+    const simulator = createSimulator({
+      botUrl: "http://bot/interactions",
+      privateKey,
+      publicKeyHex: "",
+      ...options,
+      fetch: async (_, init) => {
+        const respond = responses[count] ?? responses[responses.length - 1];
+        count += 1;
+        if (respond === undefined) throw new Error("応答がありません");
+        return respond(init?.signal ?? undefined);
+      },
+    });
+    simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+      { name: "ping", description: "ping" },
+    ]);
+    return simulator;
+  };
+  const reply = async () => Response.json({ type: 4, data: { content: "pong", components: [] } });
+  const rejected = async () => new Response("Invalid signature", { status: 401 });
+  const runCommand = (simulator: Simulator) =>
+    simulator.handleAction({ kind: "command", userId: TESTER, channelId: CHANNEL, name: "ping" });
+  const clickFirst = (simulator: Simulator, userId: string) =>
+    simulator.handleAction({
+      kind: "component",
+      userId,
+      messageId: simulator.getState().messages[0]?.id ?? "",
+      customId: "button",
+      componentType: 2,
+    });
+
+  test("コマンドで応答がエラーなら、実行した本人にだけ見える失敗のメッセージを出す", async () => {
+    const simulator = setupFailing([rejected]);
+
+    await runCommand(simulator);
+
+    expect(
+      simulator.getState().messages.map((message) => ({
+        status: message.status,
+        ephemeralTo: message.ephemeralTo,
+        failures: message.failures,
+        interaction: message.interaction,
+      })),
+    ).toStrictEqual([
+      {
+        status: "failed",
+        ephemeralTo: TESTER,
+        failures: { [TESTER]: "Bot が 401 を返しました: Invalid signature" },
+        interaction: { userId: TESTER, commandName: "ping" },
+      },
+    ]);
+  });
+
+  test("部品の操作で失敗したら、操作した人の分だけメッセージに記録し、次に成功したら消す", async () => {
+    const simulator = setupFailing([reply, rejected, rejected, reply]);
+    await runCommand(simulator);
+
+    await clickFirst(simulator, TESTER);
+    await clickFirst(simulator, OTHER);
+    const failed = simulator.getState().messages[0]?.failures;
+    await clickFirst(simulator, TESTER);
+
+    expect({
+      failed: Object.keys(failed ?? {}),
+      after: Object.keys(simulator.getState().messages[0]?.failures ?? {}),
+      count: simulator.getState().messages.length,
+    }).toStrictEqual({ failed: [TESTER, OTHER], after: [OTHER], count: 2 });
+  });
+
+  test("決められた時間内に応答が無ければ失敗にする", async () => {
+    const simulator = setupFailing(
+      [
+        // 応答を返さず、fetch に渡された signal で中断されるまで待つ
+        (signal) =>
+          new Promise<Response>((_, reject) =>
+            signal?.addEventListener("abort", () => reject(signal.reason)),
+          ),
+      ],
+      { responseTimeoutMs: 10 },
+    );
+
+    await runCommand(simulator);
+
+    expect(simulator.getState().messages[0]?.failures).toStrictEqual({
+      [TESTER]: "Bot が 0.01 秒以内に応答しませんでした",
+    });
+  });
+});

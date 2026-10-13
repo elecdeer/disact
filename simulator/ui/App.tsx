@@ -58,6 +58,7 @@ const MessageView = (props: {
 }): ReactNode => {
   const { message, state, userId } = props;
   const invoker = state.users.find((user) => user.id === message.interaction?.userId);
+  const failure = message.failures[userId];
   return (
     <div
       className={`group -mx-4 px-4 py-1 hover:bg-black/5 ${message.ephemeralTo === undefined ? "" : "bg-primary/5"}`}
@@ -107,6 +108,17 @@ const MessageView = (props: {
               }
             />
           ))}
+          {failure === undefined ? null : (
+            <div className="mt-1 text-sm">
+              <span className="text-danger">
+                ⚠{" "}
+                {message.status === "failed"
+                  ? "アプリケーションが応答しませんでした"
+                  : "インタラクションに失敗しました"}
+              </span>
+              <div className="text-xs break-all text-muted">{failure}</div>
+            </div>
+          )}
           {message.ephemeralTo === undefined ? null : (
             <div className="mt-1 text-xs text-muted">👁 これはあなただけに表示されています</div>
           )}

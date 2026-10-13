@@ -32,14 +32,22 @@ export interface SimMessage {
   readonly id: string;
   readonly channelId: string;
   readonly createdAt: number;
-  /** "thinking" は defer された応答（「考え中…」） */
-  readonly status: "ok" | "thinking";
+  /**
+   * "thinking" は defer された応答（「考え中…」）。
+   * "failed" は Bot が応答しなかったことを知らせる、シミュレータが作ったメッセージ
+   */
+  readonly status: "ok" | "thinking" | "failed";
   readonly flags: number;
   readonly content: string | undefined;
   /** Components V2 のコンポーネント（Discord の JSON そのまま） */
   readonly components: readonly unknown[];
   /** 本人にだけ見えるメッセージなら、そのユーザーの ID */
   readonly ephemeralTo: string | undefined;
+  /**
+   * ユーザー ID ごとの、Bot が応答しなかった理由（署名の検証の失敗など）。
+   * Discord と同じく、操作したユーザーにだけ見せ、次の操作が成功したら消す
+   */
+  readonly failures: Readonly<Record<string, string>>;
   /** コマンドへの応答なら、実行したユーザーとコマンド名 */
   readonly interaction: { readonly userId: string; readonly commandName: string } | undefined;
 }

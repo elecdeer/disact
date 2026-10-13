@@ -79,6 +79,8 @@ export interface SimulatorOptions {
   readonly publicKeyHex: string;
   /** Bot への送信に使う fetch。テストで差し替える */
   readonly fetch?: typeof fetch;
+  /** Bot の応答を待つ時間。Discord と同じく、既定は 3 秒 */
+  readonly responseTimeoutMs?: number;
 }
 
 export interface Simulator {
@@ -106,6 +108,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  */
 export const createSimulator = (options: SimulatorOptions): Simulator => {
   const fetchImpl = options.fetch ?? fetch;
+  const responseTimeoutMs = options.responseTimeoutMs ?? 3000;
   let nextId = 1_000_000_000_000_000_000n;
   let logId = 0;
   const newId = (): string => {
@@ -295,6 +298,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       content: typeof data.content === "string" ? data.content : undefined,
       components: Array.isArray(data.components) ? data.components : [],
       ephemeralTo: (flags & FLAG_EPHEMERAL) !== 0 ? context.userId : undefined,
+      failures: {},
       interaction:
         context.kind === "command" && context.commandName !== undefined
           ? { userId: context.userId, commandName: context.commandName }
@@ -360,6 +364,42 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   };
 
   /**
+   * Bot が interaction に応答しなかったことを、操作したユーザーに見せる。
+   * 本物の Discord と同じく、部品の操作ならそのメッセージに、コマンドなら本人にだけ見えるメッセージで知らせる。
+   */
+  const reportFailure = (token: string, reason: string): void => {
+    const context = tokens.get(token);
+    if (context === undefined) return;
+    const sourceId = context.sourceMessageId;
+    if (sourceId !== undefined && messages.some((message) => message.id === sourceId)) {
+      messages = messages.map((message) =>
+        message.id === sourceId
+          ? { ...message, failures: { ...message.failures, [context.userId]: reason } }
+          : message,
+      );
+      return;
+    }
+    const message = addMessage(context, { flags: FLAG_EPHEMERAL }, "failed");
+    messages = messages.map((item) =>
+      item.id === message.id ? { ...item, failures: { [context.userId]: reason } } : item,
+    );
+  };
+
+  /**
+   * 操作が成功したら、そのユーザーに見せていた失敗の表示を消す。
+   */
+  const clearFailure = (token: string): void => {
+    const context = tokens.get(token);
+    const sourceId = context?.sourceMessageId;
+    if (context === undefined || sourceId === undefined) return;
+    messages = messages.map((message) => {
+      if (message.id !== sourceId || !(context.userId in message.failures)) return message;
+      const { [context.userId]: _, ...failures } = message.failures;
+      return { ...message, failures };
+    });
+  };
+
+  /**
    * 署名をつけて interaction を Bot に送り、応答を反映する。
    */
   const send = async (token: string, interaction: Record<string, unknown>, summary: string) => {
@@ -377,13 +417,24 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
           "x-signature-timestamp": timestamp,
         },
         body,
+        signal: AbortSignal.timeout(responseTimeoutMs),
       });
       const text = await response.text();
       const parsed: unknown = text === "" ? undefined : safeJson(text);
       log("←", `応答 ${response.status}`, parsed ?? text);
-      if (response.ok) applyResponse(token, parsed);
+      if (response.ok) {
+        clearFailure(token);
+        applyResponse(token, parsed);
+      } else {
+        reportFailure(token, `Bot が ${response.status} を返しました: ${text.slice(0, 200)}`);
+      }
     } catch (error) {
-      log("←", `送信に失敗しました: ${String(error)}`, undefined);
+      const reason =
+        error instanceof DOMException && error.name === "TimeoutError"
+          ? `Bot が ${responseTimeoutMs / 1000} 秒以内に応答しませんでした`
+          : `Bot に送信できませんでした: ${String(error)}`;
+      log("←", reason, undefined);
+      reportFailure(token, reason);
     }
     notify();
   };
