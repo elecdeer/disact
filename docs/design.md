@@ -44,6 +44,12 @@ custom_id → instanceId / path / event を取り出す
   - 実行時には JSX のリテラル文字列と `{}` で埋め込んだ値を区別できないため、リテラルもエスケープ対象になる（React で文字列中の `<b>` がタグにならないのと同じ）
   - `mdText` はリテラル部分をそのまま、埋め込んだ値をエスケープして連結する。信頼できる文字列をそのまま使うときは `rawMarkdown()` を使う
   - タグ名を `md` にしないのは、Prettier / oxfmt が `md` `markdown` タグのテンプレートを Markdown として整形し、実行時の文字列が変わってしまうため
+- TextDisplay の中では、書式を要素でも書ける（`mdText` と混ぜて使える）
+  - HTML に対応するものは小文字のタグ（`b` `i` `u` `s` `code` `pre` `a` `h1`〜`h3` `blockquote` `ul` `ol` `li` `br`）。JSX ランタイムがタグ名を書式の host コンポーネントに置き換え、型は `JSX.IntrinsicElements` で付ける。一覧に無いタグは型エラーで、実行時もエラーにする
+  - Discord 固有のものはコンポーネント（`Spoiler` `Subtext` `Mention` `Timestamp` `CustomEmoji`）
+  - 書式の要素は host の定義に Markdown への書き出し方を持ち、TextDisplay が子を順に連結する。中の文字列はこれまでどおりエスケープする
+  - 行単位の書式（見出し・subtext・引用・リスト・コードブロック）は、行の途中に置かれたら改行してから書く。リストの項目が複数行になるときは、2 行目以降を記号の幅だけ字下げする（入れ子のリスト）
+  - TextDisplay の子の型は要素を許すので、書式でない要素（Button など）を置いたら描画時にエラーにする
 - ボタンや選択肢のラベルは Markdown として表示されないので、エスケープしない
 - `allowed_mentions` はデフォルトで何も許可しない
 - メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける

@@ -92,6 +92,23 @@ export {
   Section,
   type SectionProps,
 } from "./core/components/layout.ts";
+// HTML に対応する書式は小文字のタグ（<b>・<ul> など）で書くので、コンポーネントとしては公開しない
+export {
+  type AnchorProps,
+  type CodeProps,
+  CustomEmoji,
+  type CustomEmojiProps,
+  type FormatProps,
+  Mention,
+  type MentionProps,
+  type OrderedListProps,
+  type PreProps,
+  Spoiler,
+  Subtext,
+  Timestamp,
+  type TimestampFormat,
+  type TimestampProps,
+} from "./core/components/format.ts";
 export { Message, type MessageProps, type SerializedMessage } from "./core/components/message.ts";
 export { Raw, type RawProps } from "./core/components/raw.ts";
 export type { Emoji, MarkdownChildren, TextChildren } from "./core/components/types.ts";

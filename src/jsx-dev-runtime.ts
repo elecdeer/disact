@@ -1,10 +1,5 @@
-import {
-  createElement,
-  type DisactElement,
-  type FunctionComponent,
-  type Key,
-  markStaticChildren,
-} from "./core/element.ts";
+import { createElement, type DisactElement, type Key, markStaticChildren } from "./core/element.ts";
+import { type ElementTypeOrTag, resolveElementType } from "./jsx-runtime.ts";
 
 export { Fragment, type JSX } from "./jsx-runtime.ts";
 
@@ -13,11 +8,11 @@ export { Fragment, type JSX } from "./jsx-runtime.ts";
  * ソース位置などの追加の引数は今のところ使わない。
  */
 export const jsxDEV = (
-  type: FunctionComponent<never>,
+  type: ElementTypeOrTag,
   props: object,
   key?: Key | null,
   isStaticChildren?: boolean,
 ): DisactElement => {
   if (isStaticChildren === true) markStaticChildren(props);
-  return createElement(type, props, key);
+  return createElement(resolveElementType(type), props, key);
 };

@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import {
   ActionRow,
   Button,
@@ -19,8 +19,7 @@ import {
   Thumbnail,
   UserSelect,
 } from "../index.ts";
-import type { MarkdownChildren } from "./components/types.ts";
-import type { DisactElement, DisactNode } from "./element.ts";
+import type { DisactNode } from "./element.ts";
 import type { HostNode } from "./host.ts";
 import { mdText } from "./markdown.ts";
 import { renderToTree } from "./renderer.ts";
@@ -392,8 +391,16 @@ describe("serializeMessage", () => {
       ]);
     });
 
-    test("TextDisplay の子に要素は置けない（型で防ぐ）", async () => {
-      expectTypeOf<DisactElement>().not.toExtend<MarkdownChildren>();
+    test("TextDisplay の子には、書式でない要素は置けない", async () => {
+      await expect(
+        toMessage(
+          <TextDisplay>
+            説明 <Button>押す</Button>
+          </TextDisplay>,
+        ),
+      ).rejects.toThrowError(
+        "Button は TextDisplay の中に置けません。置けるのは文字列と書式（<b>・<ul>・<Mention> など）だけです",
+      );
     });
 
     test("Section の accessory が無ければエラーにする", async () => {

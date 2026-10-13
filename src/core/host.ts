@@ -94,6 +94,18 @@ export interface HostEvent {
 }
 
 /** host 要素の振る舞いの定義 */
+/** TextDisplay の中で、書式の要素を Markdown にするときに渡す */
+export interface MarkdownContext {
+  /** この要素の書き出し位置が行頭か */
+  readonly atLineStart: boolean;
+  /** 子を Markdown にする。文字列はエスケープし、書式の要素はその規則で書き出す */
+  render(nodes: readonly RenderedNode[], atLineStart: boolean): string;
+  /** 子の文字列をエスケープせずに連結する（コードなど）。要素があればエラー */
+  text(node: HostNode): string;
+  /** 位置つきの検証エラーを投げる */
+  fail(node: HostNode, message: string): never;
+}
+
 export interface HostDefinition<P, Out> {
   readonly name: string;
   /** 要素を受け取る children 以外の props 名 */
@@ -102,6 +114,8 @@ export interface HostDefinition<P, Out> {
   readonly events?: Readonly<Record<string, HostEvent>>;
   // メソッド記法にしているのは、引数の型を双変にして HostDefinition<never, Out> へ代入できるようにするため
   serialize(node: HostNode<P>, context: SerializeContext): Out;
+  /** TextDisplay の中に置ける書式の要素なら、Markdown への書き出し方 */
+  markdown?(node: HostNode<P>, context: MarkdownContext): string;
 }
 
 declare const HOST_BRAND: unique symbol;

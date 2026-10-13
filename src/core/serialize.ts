@@ -161,6 +161,37 @@ const createSerializeContext = (
       })
       .join("");
 
+  const text = (node: HostNode): string => joinText(node, (child) => child.value);
+
+  /**
+   * 子を Markdown にする。文字列はエスケープし、書式の要素（<b> など）はその規則で書き出す。
+   * 行頭かどうかは前の出力とつないだ後の位置で決まるので、順に連結しながら書き出す。
+   */
+  const renderMarkdown = (nodes: readonly RenderedNode[], atLineStart: boolean): string => {
+    let output = "";
+    for (const child of expandSuspense(nodes)) {
+      const lineStart = output === "" ? atLineStart : output.endsWith("\n");
+      if (child.kind === "text") {
+        output += child.markdown ? child.value : escapeMarkdown(child.value, lineStart);
+        continue;
+      }
+      const { definition } = child;
+      if (definition.markdown === undefined) {
+        fail(
+          child,
+          `${definition.name} は TextDisplay の中に置けません。置けるのは文字列と書式（<b>・<ul>・<Mention> など）だけです`,
+        );
+      }
+      output += definition.markdown(child, {
+        atLineStart: lineStart,
+        render: renderMarkdown,
+        text,
+        fail,
+      });
+    }
+    return output;
+  };
+
   const context = {
     serializeNode,
     fail,
@@ -207,20 +238,10 @@ const createSerializeContext = (
       return serializeAllowed(item, node, definitionsOf(allowed));
     },
 
-    text: (node: HostNode): string => joinText(node, (child) => child.value),
+    text,
 
-    markdown: (node: HostNode): string => {
-      // 行頭かどうかは、前の文字列とつないだ後の位置で決まるので、順に連結しながらエスケープする
-      let output = "";
-      joinText(node, (child) => {
-        const piece = child.markdown
-          ? child.value
-          : escapeMarkdown(child.value, output === "" || output.endsWith("\n"));
-        output += piece;
-        return piece;
-      });
-      return output;
-    },
+    // 行単位の書式は末尾に改行を付けるので、最後の改行は取り除く
+    markdown: (node: HostNode): string => renderMarkdown(node.children, true).replace(/\n+$/, ""),
 
     customId: (node: HostNode, event: string): string => {
       const id = options.customId(node, event);
