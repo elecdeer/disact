@@ -2,10 +2,12 @@ import type { NodePath } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
 import type { StateSnapshot } from "../core/renderer.ts";
 import { MAX_CUSTOM_ID_LENGTH } from "../core/serialize.ts";
-import { decodeBase64Url, encodeBase64Url, shortHash } from "./encoding.ts";
+import { decodeFirst, encode } from "cborg";
+import { base32768Char, decodeBase32768, encodeBase32768 } from "./base32768.ts";
+import { fnv1a32 } from "./encoding.ts";
 
 /** custom_id の形式のバージョン。形式を変えたら上げる */
-const SCHEMA = "d1";
+const SCHEMA = "d2";
 const SEPARATOR = ":";
 const VIEW_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const VERSION_PATTERN = /^[A-Za-z0-9_.-]{1,16}$/;
@@ -29,12 +31,19 @@ export interface CustomIdData {
 }
 
 /**
- * handler の位置とイベント名から、custom_id に入れる短い識別子を作る。
- * 位置の長さ（key の長さなど）によらず固定長になる。
+ * 文字列から、custom_id に入れる 2 文字（30 ビット）の識別子を作る。
  */
-export const handlerId = (path: NodePath, event: string): string => {
-  return shortHash(`${path.map((segment) => segment.id).join("/")}#${event}`);
+export const shortId = (text: string): string => {
+  const hash = fnv1a32(text);
+  return base32768Char(hash >>> 17) + base32768Char(hash >>> 2);
 };
+
+/**
+ * handler の位置とイベント名から、custom_id に入れる短い識別子を作る。
+ * 位置の長さ（key の長さなど）によらず 2 文字になる。
+ */
+export const handlerId = (path: NodePath, event: string): string =>
+  shortId(`${path.map((segment) => segment.id).join("/")}#${event}`);
 
 /**
  * view の名前とバージョンが custom_id に使える形式か確かめる。
@@ -54,7 +63,8 @@ export const assertViewIdentity = (view: string, version: string): void => {
  * snapshot を custom_id に埋め込む文字列にする。
  */
 export const encodeSnapshot = (snapshot: ViewSnapshot): string => {
-  return encodeBase64Url(JSON.stringify([snapshot.props, snapshot.state]));
+  // Discord は custom_id の長さをコードポイントで数えるので、CBOR を 1 文字 15 ビットの文字列に詰める
+  return encodeBase32768(encode([snapshot.props, snapshot.state]));
 };
 
 /**
@@ -104,11 +114,14 @@ export const decodeCustomId = (customId: string): CustomIdData | undefined => {
  * custom_id に埋め込んだ snapshot を読み取る。形式が不正なら undefined を返す。
  */
 const decodeSnapshot = (encoded: string): ViewSnapshot | undefined => {
-  const json = decodeBase64Url(encoded);
-  if (json === undefined) return undefined;
+  const bytes = decodeBase32768(encoded);
+  if (bytes === undefined) return undefined;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(json);
+    const [value, remainder] = decodeFirst(bytes, { strict: true, allowUndefined: false });
+    // base32768 の最後の文字の詰め物で、末尾に 0 のバイトが 1 つ増えることがある
+    if (remainder.some((byte) => byte !== 0)) return undefined;
+    parsed = value;
   } catch {
     return undefined;
   }

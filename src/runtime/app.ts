@@ -19,9 +19,10 @@ import {
   decodeCustomId,
   encodeCustomId,
   handlerId,
+  shortId,
   type ViewSnapshot,
 } from "./custom-id.ts";
-import { randomId, shortHash } from "./encoding.ts";
+import { randomId } from "./encoding.ts";
 import { type InteractionInfo, interactionInfo, RuntimeContext } from "./interaction.ts";
 import { createResponder, type Responder } from "./responder.ts";
 import type { DiscordRestOptions } from "./rest.ts";
@@ -181,7 +182,8 @@ export const createDisact = (options: DisactOptions): Disact => {
       encodeCustomId({
         view: view.name,
         version: view.version,
-        handler: "0000000",
+        // handler の識別子は固定長なので、収まるかの判定には任意の値を使える
+        handler: shortId(""),
         payload: inline,
       }) !== undefined;
     if (fitsInline) return { kind: "ok", payload: inline, persistence };
@@ -483,7 +485,7 @@ export const createDisact = (options: DisactOptions): Disact => {
 /**
  * useModal の ID から、modal の custom_id に入れる識別子を作る。
  */
-const modalHandlerId = (id: string): string => shortHash(`${id}#modal`);
+const modalHandlerId = (id: string): string => shortId(`${id}#modal`);
 
 /**
  * 操作したユーザーが view を操作できるか判定する。

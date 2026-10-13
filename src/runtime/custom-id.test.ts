@@ -1,40 +1,25 @@
+import { encode } from "cborg";
 import { describe, expect, test } from "vite-plus/test";
+import { encodeBase32768 } from "./base32768.ts";
 import {
   assertViewIdentity,
   type CustomIdData,
   decodeCustomId,
   encodeCustomId,
   handlerId,
+  shortId,
 } from "./custom-id.ts";
-import { decodeBase64Url, encodeBase64Url, randomId, shortHash } from "./encoding.ts";
+import { randomId } from "./encoding.ts";
 
-describe("encodeBase64Url / decodeBase64Url", () => {
-  test.each(["", "a", "ab", "abc", "日本語と絵文字🎉", '{"a":[1,2]}'])(
-    "UTF-8 の文字列を往復できる: %s",
-    (text) => {
-      const encoded = encodeBase64Url(text);
-
-      expect({
-        decoded: decodeBase64Url(encoded),
-        urlSafe: /^[A-Za-z0-9_-]*$/.test(encoded),
-      }).toStrictEqual({ decoded: text, urlSafe: true });
-    },
-  );
-
-  test("不正な入力なら undefined を返す", () => {
-    expect([decodeBase64Url("!!!"), decodeBase64Url("_w")]).toStrictEqual([undefined, undefined]);
-  });
-});
-
-describe("shortHash", () => {
-  test("同じ入力には同じ 7 文字を返し、違う入力には違う値を返す", () => {
-    const hashes = ["0/1#click", "0/1#click", "0/2#click", ""].map(shortHash);
+describe("shortId", () => {
+  test("同じ入力には同じ 2 文字を返し、違う入力には違う値を返す", () => {
+    const ids = ["0/1#click", "0/1#click", "0/2#click", ""].map(shortId);
 
     expect({
-      lengths: hashes.map((hash) => hash.length),
-      stable: hashes[0] === hashes[1],
-      distinct: hashes[0] !== hashes[2],
-    }).toStrictEqual({ lengths: [7, 7, 7, 7], stable: true, distinct: true });
+      lengths: ids.map((id) => Array.from(id).length),
+      stable: ids[0] === ids[1],
+      distinct: ids[0] !== ids[2],
+    }).toStrictEqual({ lengths: [2, 2, 2, 2], stable: true, distinct: true });
   });
 });
 
@@ -59,19 +44,21 @@ describe("handlerId", () => {
       handlerId([{ name: "Button", id: "0" }], "click"),
     ];
 
-    expect({ lengths: ids.map((id) => id.length), unique: new Set(ids).size }).toStrictEqual({
-      lengths: [7, 7, 7],
-      unique: 3,
-    });
+    expect({
+      lengths: ids.map((id) => Array.from(id).length),
+      unique: new Set(ids).size,
+    }).toStrictEqual({ lengths: [2, 2, 2], unique: 3 });
   });
 });
 
 describe("encodeCustomId / decodeCustomId", () => {
+  const handler = shortId("handler");
+
   test("snapshot を埋め込んだ custom_id を往復できる", () => {
     const data: CustomIdData = {
       view: "counter",
       version: "1",
-      handler: "abc1234",
+      handler,
       payload: {
         kind: "inline",
         snapshot: { props: { label: "回数" }, state: { "0": { "0": 3 } } },
@@ -80,37 +67,18 @@ describe("encodeCustomId / decodeCustomId", () => {
 
     const encoded = encodeCustomId(data);
 
-    expect({ encoded, decoded: encoded === undefined ? undefined : decodeCustomId(encoded) })
-      .toMatchInlineSnapshot(`
-        {
-          "decoded": {
-            "handler": "abc1234",
-            "payload": {
-              "kind": "inline",
-              "snapshot": {
-                "props": {
-                  "label": "回数",
-                },
-                "state": {
-                  "0": {
-                    "0": 3,
-                  },
-                },
-              },
-            },
-            "version": "1",
-            "view": "counter",
-          },
-          "encoded": "d1:counter:1:abc1234:i:W3sibGFiZWwiOiLlm57mlbAifSx7IjAiOnsiMCI6M319XQ",
-        }
-      `);
+    expect({
+      prefix: encoded?.startsWith(`d2:counter:1:${handler}:i:`),
+      length: Array.from(encoded ?? "").length,
+      decoded: encoded === undefined ? undefined : decodeCustomId(encoded),
+    }).toStrictEqual({ prefix: true, length: 30, decoded: data });
   });
 
   test("instance ID を入れた custom_id を往復できる", () => {
     const data: CustomIdData = {
       view: "counter",
       version: "1",
-      handler: "abc1234",
+      handler,
       payload: { kind: "ref", instanceId: "AbCdEf123456" },
     };
 
@@ -120,31 +88,51 @@ describe("encodeCustomId / decodeCustomId", () => {
       encoded,
       decoded: encoded === undefined ? undefined : decodeCustomId(encoded),
     }).toStrictEqual({
-      encoded: "d1:counter:1:abc1234:r:AbCdEf123456",
+      encoded: `d2:counter:1:${handler}:r:AbCdEf123456`,
       decoded: data,
     });
+  });
+
+  test("日本語を含む snapshot も 1 文字を 1 文字として数え、100 文字までなら埋め込む", () => {
+    const fits = (label: string) =>
+      encodeCustomId({
+        view: "counter",
+        version: "1",
+        handler,
+        payload: { kind: "inline", snapshot: { props: { label }, state: {} } },
+      });
+
+    // 固定部分の 17 文字を除いた 83 文字に 15 ビットずつ、約 155 バイト入る
+    expect([fits("あ".repeat(40)) !== undefined, fits("あ".repeat(60))]).toStrictEqual([
+      true,
+      undefined,
+    ]);
   });
 
   test("100 文字を超えるなら undefined を返す", () => {
     const encoded = encodeCustomId({
       view: "counter",
       version: "1",
-      handler: "abc1234",
-      payload: { kind: "inline", snapshot: { props: "x".repeat(100), state: {} } },
+      handler,
+      payload: { kind: "inline", snapshot: { props: "x".repeat(300), state: {} } },
     });
 
     expect(encoded).toBeUndefined();
   });
 
   test.each([
-    "other-bot:button",
-    "d0:counter:1:abc1234:r:AbCdEf123456",
-    "d1:counter:1:abc1234:x:AbCdEf123456",
-    "d1:counter:1:abc1234:r:has-dash",
-    "d1:counter:1:abc1234:i:!!!",
-    `d1:counter:1:abc1234:i:${encodeBase64Url("not json")}`,
-    `d1:counter:1:abc1234:i:${encodeBase64Url("[1,[]]")}`,
-  ])("disact の形式でなければ undefined を返す: %s", (customId) => {
+    ["他の Bot の custom_id", "other-bot:button"],
+    ["古い形式", `d1:counter:1:${shortId("x")}:r:AbCdEf123456`],
+    ["未知の種類", `d2:counter:1:${shortId("x")}:x:AbCdEf123456`],
+    ["instance ID に記号", `d2:counter:1:${shortId("x")}:r:has-dash`],
+    ["base32768 の範囲外の文字", `d2:counter:1:${shortId("x")}:i:abc`],
+    [
+      "CBOR として不正",
+      `d2:counter:1:${shortId("x")}:i:${encodeBase32768(Uint8Array.of(0xff, 0xff))}`,
+    ],
+    ["配列でない", `d2:counter:1:${shortId("x")}:i:${encodeBase32768(encode({ a: 1 }))}`],
+    ["state の形が不正", `d2:counter:1:${shortId("x")}:i:${encodeBase32768(encode([1, []]))}`],
+  ])("disact の形式でなければ undefined を返す: %s", (_, customId) => {
     expect(decodeCustomId(customId)).toBeUndefined();
   });
 });

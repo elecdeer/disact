@@ -74,6 +74,12 @@ custom_id → instanceId / path / event を取り出す
   - そのため、`useState` の初期値は props だけから決まる値にする必要がある。時刻や乱数、`useInteraction()` の情報（操作したユーザーなど）に依存させてはいけない
   - 開発時は初期化関数を 2 回呼び、結果が違えば警告する（interaction への依存は検出できない）
 - state をシリアライズして custom_id（100文字）に収まれば埋め込み、収まらなければ `StateStore` に置いて参照だけを入れる
+- custom_id の形式は `d2:<view>:<version>:<handler>:<i|r>:<data>`
+  - Discord は custom_id の 100 文字の上限をコードポイントで数え、日本語や絵文字もそのまま往復する（実機で確認済み）。そのため 1 文字に多くの情報を詰める
+  - 埋め込む snapshot は CBOR（cborg）にして、base32768（CJK 統合漢字・拡張 A・ハングル音節の範囲を使い、1 文字に 15 ビット）で文字列にする。base64 の JSON と比べて約 3 分の 1 の長さになる
+  - 使う文字は Unicode の正規化（NFC）で変わらない範囲に限る
+  - handler の識別子は、位置とイベント名の FNV-1a ハッシュを base32768 の 2 文字（30 ビット）にしたもの
+  - view の名前とバージョンは、デバッグしやすいよう英数字のまま残す
 - `StateStore` は差し替え可能にする（memory / Durable Object / KV など）。version による compare-and-set を持つ
 - Durable Object 版（`disact/cloudflare`）は instance ID ごとに 1 つの DO を使う。revision の比較と保存を DO の中で行うので、同時に来た保存のうち片方だけが成功する
   - 競合した操作には「もう一度お試しください」と返す。操作全体を DO の中で直列に処理する方式は、必要になったら検討する

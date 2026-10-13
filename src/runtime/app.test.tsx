@@ -88,7 +88,7 @@ describe("createDisact", () => {
             <TextDisplay>{notes.length === 0 ? "なし" : notes.join(",")}</TextDisplay>
             <ActionRow>
               <Button
-                onClick={() => setNotes((n) => [...n, `メモ${n.length + 1}-${"x".repeat(30)}`])}
+                onClick={() => setNotes((n) => [...n, `メモ${n.length + 1}-${"x".repeat(150)}`])}
               >
                 追加
               </Button>
@@ -107,7 +107,7 @@ describe("createDisact", () => {
         texts: session.texts(),
       }).toStrictEqual({
         kind: "ref",
-        texts: [`メモ1-${"x".repeat(30)},メモ2-${"x".repeat(30)}`],
+        texts: [`メモ1-${"x".repeat(150)},メモ2-${"x".repeat(150)}`],
       });
     });
 
@@ -119,7 +119,7 @@ describe("createDisact", () => {
       ));
       const app = createDisact({ views: [Big] });
 
-      await expect(app.renderMessage(Big, { text: "x".repeat(100) })).rejects.toThrowError(
+      await expect(app.renderMessage(Big, { text: "x".repeat(300) })).rejects.toThrowError(
         "props と state が custom_id に収まりません。createDisact の store を指定してください",
       );
     });
@@ -136,7 +136,7 @@ describe("createDisact", () => {
         );
       });
       const app = createDisact({ views: [Wide], store: createMemoryStateStore() });
-      const message = await app.renderMessage(Wide, { padding: "x".repeat(100) });
+      const message = await app.renderMessage(Wide, { padding: "x".repeat(300) });
       const interaction = createComponentInteraction({
         customId: firstCustomId(message),
         componentType: 2,
@@ -350,7 +350,7 @@ describe("createDisact", () => {
       const message = await createDisact({
         views: [Wide],
         store: createMemoryStateStore(),
-      }).renderMessage(Wide, { padding: "x".repeat(100) });
+      }).renderMessage(Wide, { padding: "x".repeat(300) });
 
       const response = await createDisact({
         views: [Wide],
