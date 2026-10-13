@@ -3,14 +3,13 @@ import type {
   APIInteraction,
   APIInteractionResponse,
 } from "discord-api-types/v10";
-import type { Disact } from "../runtime/app.ts";
+import { DEFAULT_DEFER_AFTER_MS, type Disact, SUSPENSE_MARGIN_MS } from "../runtime/app.ts";
 import { updateData } from "../runtime/responder.ts";
 import { createInteractionWebhook, type DiscordRestOptions } from "../runtime/rest.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 import { importPublicKey, verifySignature } from "./verify.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
-const DEFAULT_DEFER_AFTER_MS = 2000;
 
 /** コマンドの handler に渡される補助関数 */
 export interface CommandContext {
@@ -78,9 +77,22 @@ export const createInteractionHandler = (
   ): Promise<APIInteractionResponse> => {
     const handle = typeof definition === "function" ? definition : definition.handle;
     const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
+    const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
+    const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;
+    const webhook = createInteractionWebhook(
+      interaction.application_id,
+      interaction.token,
+      options.rest,
+    );
     const context: CommandContext = {
       reply: async (view, props, replyOptions = {}) => {
-        const message = await app.renderMessage(view, props, { interaction });
+        const message = await app.renderMessage(view, props, {
+          interaction,
+          // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
+          deadline,
+          onUpdate: (updated) => webhook.editOriginal(updateData(updated)),
+          waitUntil,
+        });
         const flags =
           replyOptions.ephemeral === true ? message.flags | FLAG_EPHEMERAL : message.flags;
         return { type: 4, data: { ...message, flags } };
@@ -89,20 +101,12 @@ export const createInteractionHandler = (
 
     const result = Promise.resolve().then(() => handle(interaction, context));
     const deferred = Promise.withResolvers<"deferred">();
-    const timer = setTimeout(
-      () => deferred.resolve("deferred"),
-      options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
-    );
+    const timer = setTimeout(() => deferred.resolve("deferred"), deferAfterMs);
     const first = await Promise.race([result, deferred.promise]).finally(() => clearTimeout(timer));
     if (first !== "deferred") return first;
 
     waitUntil?.(
       result.then(async (response) => {
-        const webhook = createInteractionWebhook(
-          interaction.application_id,
-          interaction.token,
-          options.rest,
-        );
         if (response.type !== 4 || response.data === undefined) {
           throw new Error(
             `コマンド「${interaction.data.name}」が応答の期限を過ぎた後に、メッセージ以外の応答（type ${response.type}）を返しました`,

@@ -2,7 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { Button, Section, TextDisplay, Thumbnail } from "../index.ts";
 import type { DisactNode } from "./element.ts";
 import { DisactError } from "./errors.ts";
-import type { RenderedNode } from "./host.ts";
+import { expandSuspense, type RenderedNode } from "./host.ts";
 import { mdText } from "./markdown.ts";
 import { renderToTree } from "./renderer.ts";
 
@@ -10,7 +10,7 @@ import { renderToTree } from "./renderer.ts";
  * 描画結果を、検証しやすい「名前・位置・子」の形に変換する。
  */
 const outline = (nodes: readonly RenderedNode[]): unknown[] => {
-  return nodes.map((node) =>
+  return expandSuspense(nodes).map((node) =>
     node.kind === "text"
       ? { text: node.value, markdown: node.markdown }
       : {

@@ -4,6 +4,7 @@ import { DisactError } from "./errors.ts";
 import {
   type AnyHostComponent,
   type CountRange,
+  expandSuspense,
   getHostDefinition,
   type HostComponent,
   type HostDefinition,
@@ -35,15 +36,16 @@ export const serializeMessage = (
   options: SerializeOptions,
 ): SerializedMessage => {
   const messageDefinition = definitionOf(Message);
-  const [first] = tree;
+  const plain = expandSuspense(tree);
+  const [first] = plain;
   const root: HostNode =
-    tree.length === 1 && first?.kind === "host" && first.definition === messageDefinition
+    plain.length === 1 && first?.kind === "host" && first.definition === messageDefinition
       ? first
       : {
           kind: "host",
           definition: messageDefinition,
           props: {},
-          children: tree,
+          children: plain,
           slots: {},
           path: [],
         };
@@ -66,7 +68,9 @@ export const serializeMessage = (
  */
 export const serializeModal = (tree: readonly RenderedNode[]): SerializedModal => {
   const modalDefinition = definitionOf(Modal);
-  const roots = tree.filter((node) => node.kind === "host" || node.value.trim() !== "");
+  const roots = expandSuspense(tree).filter(
+    (node) => node.kind === "host" || node.value.trim() !== "",
+  );
   const [root] = roots;
   if (roots.length !== 1 || root?.kind !== "host" || root.definition !== modalDefinition) {
     throw new DisactError("modal の描画結果は <Modal> 要素 1 つにしてください", []);
@@ -148,7 +152,7 @@ const createSerializeContext = (
    * 子の文字列を変換して連結する。子に要素があればエラー。
    */
   const joinText = (node: HostNode, convert: (text: TextNode) => string): string =>
-    node.children
+    expandSuspense(node.children)
       .map((child) => {
         if (child.kind === "host") {
           fail(child, `${node.definition.name} の子には文字列しか置けません`);
@@ -168,7 +172,7 @@ const createSerializeContext = (
     ): HostOutput<C[number]>[] => {
       const definitions = definitionsOf(allowed);
       const result: HostOutput<C[number]>[] = [];
-      for (const child of node.children) {
+      for (const child of expandSuspense(node.children)) {
         if (child.kind === "text") {
           if (child.value.trim() === "") continue;
           fail(node, `${node.definition.name} の子に文字列は置けません`);
@@ -190,7 +194,7 @@ const createSerializeContext = (
       name: string,
       allowed: C,
     ): HostOutput<C[number]> => {
-      const items = (node.slots[name] ?? []).filter(
+      const items = expandSuspense(node.slots[name] ?? []).filter(
         (item) => item.kind === "host" || item.value.trim() !== "",
       );
       const [item] = items;
@@ -205,8 +209,18 @@ const createSerializeContext = (
 
     text: (node: HostNode): string => joinText(node, (child) => child.value),
 
-    markdown: (node: HostNode): string =>
-      joinText(node, (child) => (child.markdown ? child.value : escapeMarkdown(child.value))),
+    markdown: (node: HostNode): string => {
+      // 行頭かどうかは、前の文字列とつないだ後の位置で決まるので、順に連結しながらエスケープする
+      let output = "";
+      joinText(node, (child) => {
+        const piece = child.markdown
+          ? child.value
+          : escapeMarkdown(child.value, output === "" || output.endsWith("\n"));
+        output += piece;
+        return piece;
+      });
+      return output;
+    },
 
     customId: (node: HostNode, event: string): string => {
       const id = options.customId(node, event);

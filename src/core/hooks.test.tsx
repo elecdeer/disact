@@ -2,14 +2,14 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import { Button, TextDisplay } from "../index.ts";
 import type { DisactNode } from "./element.ts";
 import { createContext, type SetState, useContext, useMemo, useState } from "./hooks.ts";
-import type { RenderedNode } from "./host.ts";
+import { expandSuspense, type RenderedNode } from "./host.ts";
 import { createRenderer, renderToTree } from "./renderer.ts";
 
 /**
  * 描画結果の文字列を連結して取り出す。
  */
 const texts = (nodes: readonly RenderedNode[]): string[] => {
-  return nodes.flatMap((node) =>
+  return expandSuspense(nodes).flatMap((node) =>
     node.kind === "text" ? [node.value] : [node.children.map((c) => texts([c]).join("")).join("")],
   );
 };

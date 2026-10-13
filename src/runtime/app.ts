@@ -10,7 +10,12 @@ import { DisactError } from "../core/errors.ts";
 import { type ComponentEvent, createComponentEvent } from "../core/event.ts";
 import type { HostEvent, HostNode, NodePath, RenderedNode } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
-import { createRenderer, type Renderer, renderToTree } from "../core/renderer.ts";
+import {
+  createRenderer,
+  type PendingSuspense,
+  type Renderer,
+  renderToTree,
+} from "../core/renderer.ts";
 import { serializeMessage, serializeModal } from "../core/serialize.ts";
 import { createModalRegistry, type ModalRegistry, ModalRejection } from "../modal/registry.ts";
 import { parseModalValues, strictValues } from "../modal/values.ts";
@@ -31,7 +36,11 @@ import type { StateStore } from "./store.ts";
 import type { ViewAccess, ViewDefinition } from "./view.ts";
 
 /** 応答の期限（3 秒）に余裕を持たせて、自動で defer するまでの時間 */
-const DEFAULT_DEFER_AFTER_MS = 2000;
+export const DEFAULT_DEFER_AFTER_MS = 2000;
+/** Suspense の中身を待つ締め切りを、defer するまでの時間からどれだけ早めるか（描画後の保存やシリアライズの分） */
+export const SUSPENSE_MARGIN_MS = 500;
+/** Suspense の中身が 1 つできてから、ほかの中身も待ってまとめて編集する時間 */
+const STREAM_WINDOW_MS = 200;
 
 /** 利用者に返すシステムメッセージ */
 export interface SystemMessages {
@@ -72,6 +81,15 @@ export interface DisactOptions {
 export interface RenderMessageOptions {
   /** 描画のきっかけになった interaction（スラッシュコマンドなど） */
   readonly interaction?: APIInteraction;
+  /**
+   * Suspense の中身を待つ締め切り（Date.now() と同じ基準のミリ秒）。onUpdate と一緒に指定する。
+   * 間に合わなかった中身は、できしだい onUpdate で送る
+   */
+  readonly deadline?: number;
+  /** Suspense の中身ができて、メッセージが変わったときに呼ばれる */
+  readonly onUpdate?: (message: SerializedMessage) => Promise<void>;
+  /** onUpdate を呼ぶ処理を登録する（Workers の ExecutionContext.waitUntil など） */
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export interface DispatchOptions {
@@ -265,6 +283,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     data: CustomIdData,
     responder: Responder,
     info: InteractionInfo,
+    deadline: number,
   ): Promise<
     | {
         readonly view: ViewDefinition<never>;
@@ -274,6 +293,8 @@ export const createDisact = (options: DisactOptions): Disact => {
         readonly commit: () => Promise<boolean>;
         /** open が要求された modal を開く */
         readonly openModal: (id: string) => Promise<void>;
+        /** 最後の commit で間に合わなかった Suspense の中身ができしだい、メッセージを編集する */
+        readonly stream: () => Promise<void>;
       }
     | undefined
   > => {
@@ -292,10 +313,12 @@ export const createDisact = (options: DisactOptions): Disact => {
     /**
      * 現在の state を保存する。競合したら競合を応答して undefined を返す。
      */
+    let lastTree: RenderedNode[] = [];
     const save = async (): Promise<
       { tree: RenderedNode[]; payload: CustomIdData["payload"] } | undefined
     > => {
-      const tree = await renderer.render(root);
+      const tree = await renderer.render(root, { deadline: Math.max(deadline, Date.now()) });
+      lastTree = tree;
       const result = await persist(
         view,
         { props: snapshot.props, state: renderer.snapshot() },
@@ -319,6 +342,19 @@ export const createDisact = (options: DisactOptions): Disact => {
         await responder.update(toMessage(view, saved.tree, saved.payload));
         return true;
       },
+      stream: () =>
+        streamPending(renderer, options.onError, async () => {
+          const result = await persist(
+            view,
+            { props: snapshot.props, state: renderer.snapshot() },
+            persistence,
+          );
+          // ほかの操作で新しい表示に変わっているので、古い表示で上書きしない
+          if (result.kind === "conflict") return false;
+          persistence = result.persistence;
+          await responder.update(toMessage(view, lastTree, result.payload));
+          return true;
+        }),
       openModal: async (id) => {
         // modal は最初の応答でしか開けない。応答済みなら state を保存せずに失敗させる
         if (responder.responded()) {
@@ -349,10 +385,11 @@ export const createDisact = (options: DisactOptions): Disact => {
     interaction: APIMessageComponentInteraction,
     data: CustomIdData,
     responder: Responder,
+    deadline: number,
   ): Promise<void> => {
-    const resumed = await resume(data, responder, interactionInfo(interaction));
+    const resumed = await resume(data, responder, interactionInfo(interaction), deadline);
     if (resumed === undefined) return;
-    const { view, prepared, commit, openModal } = resumed;
+    const { view, prepared, commit, openModal, stream } = resumed;
 
     const event = createComponentEvent(interaction, async () => {
       await commit();
@@ -362,7 +399,13 @@ export const createDisact = (options: DisactOptions): Disact => {
       return;
     }
 
-    const target = findHandler(await prepared.renderer.render(prepared.root), data.handler);
+    // Suspense の外や fallback のボタンなら、中身の読み込みを待たずに見つけられる
+    const lookupTree = await prepared.renderer.render(prepared.root, { mode: "lookup", deadline });
+    let target = findHandler(lookupTree, data.handler);
+    if (target === undefined && prepared.renderer.pending().length > 0) {
+      await Promise.all(prepared.renderer.pending().map((pending) => pending.settled));
+      target = findHandler(lookupTree, data.handler);
+    }
     if (target === undefined) {
       await responder.ephemeral(messages.expired);
       return;
@@ -374,7 +417,7 @@ export const createDisact = (options: DisactOptions): Disact => {
       await openModal(openRequest);
       return;
     }
-    await commit();
+    if (await commit()) await stream();
   };
 
   /**
@@ -384,13 +427,20 @@ export const createDisact = (options: DisactOptions): Disact => {
     interaction: APIModalSubmitInteraction,
     data: CustomIdData,
     responder: Responder,
+    deadline: number,
   ): Promise<void> => {
-    const resumed = await resume(data, responder, interactionInfo(interaction));
+    const resumed = await resume(data, responder, interactionInfo(interaction), deadline);
     if (resumed === undefined) return;
-    const { prepared, commit } = resumed;
+    const { prepared, commit, stream } = resumed;
 
-    await prepared.renderer.render(prepared.root);
-    const found = [...prepared.modals.entries].find(([id]) => modalHandlerId(id) === data.handler);
+    await prepared.renderer.render(prepared.root, { mode: "lookup", deadline });
+    const findEntry = () =>
+      [...prepared.modals.entries].find(([id]) => modalHandlerId(id) === data.handler);
+    // Suspense の中身にある useModal なら、中身の読み込みを待ってから探す
+    if (findEntry() === undefined && prepared.renderer.pending().length > 0) {
+      await Promise.all(prepared.renderer.pending().map((pending) => pending.settled));
+    }
+    const found = findEntry();
     const entry = found?.[1];
     if (entry === undefined || entry.pending === null) {
       await responder.ephemeral(messages.expired);
@@ -416,7 +466,7 @@ export const createDisact = (options: DisactOptions): Disact => {
       throw error;
     }
     entry.clear();
-    await commit();
+    if (await commit()) await stream();
   };
 
   /**
@@ -424,12 +474,14 @@ export const createDisact = (options: DisactOptions): Disact => {
    */
   const run = (
     interaction: { readonly application_id: string; readonly token: string },
-    process: (responder: Responder) => Promise<void>,
+    process: (responder: Responder, deadline: number) => Promise<void>,
     dispatchOptions: DispatchOptions,
   ): Promise<APIInteractionResponse> => {
     const responder = createResponder(interaction, options.rest);
-    const timer = setTimeout(responder.defer, options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS);
-    const work = process(responder)
+    const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
+    const timer = setTimeout(responder.defer, deferAfterMs);
+    const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;
+    const work = process(responder, deadline)
       .catch(async (error: unknown) => {
         options.onError?.(error);
         await responder.ephemeral(messages.error);
@@ -457,7 +509,12 @@ export const createDisact = (options: DisactOptions): Disact => {
         snapshot,
         interactionInfo(renderOptions.interaction),
       );
-      const tree = await renderer.render(root);
+      const { onUpdate } = renderOptions;
+      // onUpdate が無ければ、間に合わなかった中身を後から送れないので、中身ができるまで待つ
+      const tree = await renderer.render(
+        root,
+        onUpdate === undefined ? {} : { deadline: renderOptions.deadline },
+      );
       const result = await persist(
         registered,
         { props: snapshot.props, state: renderer.snapshot() },
@@ -466,6 +523,21 @@ export const createDisact = (options: DisactOptions): Disact => {
       if (result.kind === "conflict") {
         // 新しい instance ID での保存は、ID の衝突が無い限り競合しない
         throw new DisactError("state の保存が競合しました", []);
+      }
+      let persistence = result.persistence;
+      if (onUpdate !== undefined && renderer.pending().length > 0) {
+        const streaming = streamPending(renderer, options.onError, async () => {
+          const next = await persist(
+            registered,
+            { props: snapshot.props, state: renderer.snapshot() },
+            persistence,
+          );
+          if (next.kind === "conflict") return false;
+          persistence = next.persistence;
+          await onUpdate(toMessage(registered, tree, next.payload));
+          return true;
+        }).catch((error: unknown) => options.onError?.(error));
+        renderOptions.waitUntil?.(streaming);
       }
       return toMessage(registered, tree, result.payload);
     },
@@ -479,7 +551,7 @@ export const createDisact = (options: DisactOptions): Disact => {
       }
       return run(
         interaction,
-        (responder) => processComponent(interaction, data, responder),
+        (responder, deadline) => processComponent(interaction, data, responder, deadline),
         dispatchOptions,
       );
     },
@@ -493,7 +565,7 @@ export const createDisact = (options: DisactOptions): Disact => {
       }
       return run(
         interaction,
-        (responder) => processModalSubmit(interaction, data, responder),
+        (responder, deadline) => processModalSubmit(interaction, data, responder, deadline),
         dispatchOptions,
       );
     },
@@ -514,6 +586,43 @@ const ephemeralResponse = (content: string): APIInteractionResponse => ({
 const modalHandlerId = (id: string): string => shortId(`${id}#modal`);
 
 /**
+ * 期限に間に合わなかった Suspense の中身ができしだい、publish で送る。
+ * 中身が 1 つできたら少し待ち、その間にできたものとまとめて送る。publish が false を返したらやめる。
+ * 中身の描画に失敗したものは onError に渡し、fallback のままにする。
+ */
+const streamPending = async (
+  renderer: Renderer,
+  onError: ((error: unknown) => void) | undefined,
+  publish: () => Promise<boolean>,
+): Promise<void> => {
+  const reported = new Set<PendingSuspense>();
+  const published = new Set<PendingSuspense>();
+  for (;;) {
+    const all = renderer.pending();
+    for (const pending of all) {
+      const status = pending.status();
+      if (status.kind === "failed" && !reported.has(pending)) {
+        reported.add(pending);
+        onError?.(status.error);
+      }
+    }
+    // 中身ができたがまだ送っていないもの。応答から stream を始めるまでの間にできたものも含む
+    const ready = all.filter(
+      (pending) => pending.status().kind === "done" && !published.has(pending),
+    );
+    if (ready.length === 0) {
+      const waiting = all.filter((pending) => pending.status().kind === "pending");
+      if (waiting.length === 0) return;
+      await Promise.race(waiting.map((pending) => pending.settled));
+      await new Promise((resolve) => setTimeout(resolve, STREAM_WINDOW_MS));
+      continue;
+    }
+    for (const pending of ready) published.add(pending);
+    if (!(await publish())) return;
+  }
+};
+
+/**
  * 操作したユーザーが view を操作できるか判定する。
  */
 const isAllowed = (access: ViewAccess, event: ComponentEvent): boolean => {
@@ -532,7 +641,13 @@ const findHandler = (
   handler: string,
 ): { node: HostNode; event: HostEvent } | undefined => {
   for (const node of nodes) {
-    if (node.kind !== "host") continue;
+    if (node.kind === "text") continue;
+    if (node.kind === "suspense") {
+      // 読み込み中に表示していた fallback のボタンも押せるよう、両方を探す
+      const found = findHandler(node.fallback, handler) ?? findHandler(node.content ?? [], handler);
+      if (found !== undefined) return found;
+      continue;
+    }
     for (const [name, event] of Object.entries(node.definition.events ?? {})) {
       if (handlerId(node.path, name) === handler) return { node, event };
     }

@@ -60,6 +60,14 @@ custom_id → instanceId / path / event を取り出す
   - handler の中の例外や、描画結果の検証のエラーは対象外（React と同じ）
   - 子は `$content`、fallback は `$fallback` という別の位置として描画し、失敗した子の state は保存しない
   - 兄弟の並列描画は、すべての完了を待ってから最初の例外を投げる（失敗後も兄弟の描画が続いて state が残るのを防ぐため）
+- `<Suspense fallback timeout>` で、中身の描画が応答の締め切りに間に合わなければ fallback で応答し、中身ができたら webhook でメッセージを編集して差し替える
+  - 締め切りは、自動で defer するまでの時間から余裕（500 ミリ秒）を引いたもの。`timeout` を指定すると、それより早く fallback に切り替える
+  - 描画結果に Suspense のノードを残し、中身ができたらそのノードだけを差し替える（描画し直さないので、データ取得が二重にならない）。シリアライズのときに、中身があれば中身、無ければ fallback に展開する
+  - 中身が 1 つできたら 200 ミリ秒だけ他を待ち、まとめて編集する。store の view で競合したら、新しい表示を上書きしないよう編集をやめる
+  - handler を探す描画（lookup）では fallback も描画し、中身は同じ締め切りまで待つ。押されたボタンが見つからず、読み込み中の中身があれば、その完了を待ってから探し直す
+  - 応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ
+  - fallback で応答した後に中身の描画が失敗したら、fallback のまま onError に渡す（エラー表示を出したいときは中身を ErrorBoundary で包む）
+  - コマンドの返信（renderMessage）でも、deadline と onUpdate を渡すと同じように差し替える
 - 開発時のチェックは `createDisact({ dev: true })` で切り替える（Workers には `NODE_ENV` が無いため）
 
 ## インタラクション
@@ -116,7 +124,6 @@ custom_id → instanceId / path / event を取り出す
 
 ## 後回しにしたもの
 
-- Suspense（締め切りとの競争、fallback、PATCH での差し替え、version による上書き防止）
 - リクエスト単位の `cache()`
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み

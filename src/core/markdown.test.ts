@@ -35,6 +35,13 @@ describe("escapeMarkdown", () => {
     );
   });
 
+  test("atLineStart が false なら、先頭を行頭として扱わない", () => {
+    expect([escapeMarkdown("-1", false), escapeMarkdown("-1\n- a", false)]).toStrictEqual([
+      "-1",
+      "-1\n\\- a",
+    ]);
+  });
+
   test("行の途中の # や - や数字のピリオドはそのまま残す", () => {
     expect(escapeMarkdown("issue #1 は 2026-10-12 に v1.2 で修正")).toBe(
       "issue #1 は 2026-10-12 に v1.2 で修正",
@@ -49,6 +56,10 @@ describe("mdText", () => {
     const result = mdText`**${name}** さん (${42})`;
 
     expect(result.value).toBe("**\\*evil\\*** さん (42)");
+  });
+
+  test("行の途中に埋め込んだ値は、行頭の記号としてエスケープしない", () => {
+    expect([mdText`残り ${-1}`.value, mdText`${"- a"}`.value]).toStrictEqual(["残り -1", "\\- a"]);
   });
 
   test("埋め込んだ MarkdownString はエスケープしない", () => {

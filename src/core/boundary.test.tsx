@@ -4,14 +4,14 @@ import { createDisact } from "../runtime/app.ts";
 import { defineView } from "../runtime/view.ts";
 import { createTestSession } from "../testing/index.ts";
 import type { DisactNode } from "./element.ts";
-import type { RenderedNode } from "./host.ts";
+import { expandSuspense, type RenderedNode } from "./host.ts";
 import { createRenderer, renderToTree } from "./renderer.ts";
 
 /**
  * 描画結果の TextDisplay の文字列を取り出す。
  */
 const texts = (nodes: readonly RenderedNode[]): string[] =>
-  nodes.flatMap((node) =>
+  expandSuspense(nodes).flatMap((node) =>
     node.kind === "text" ? [node.value] : [node.children.map((c) => texts([c]).join("")).join("")],
   );
 

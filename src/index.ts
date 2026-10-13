@@ -39,8 +39,10 @@ export {
 export type { JsonValue } from "./core/json.ts";
 export {
   createRenderer,
+  type PendingSuspense,
   type Renderer,
   type RendererOptions,
+  type RenderOptions,
   renderToTree,
   type StateSnapshot,
 } from "./core/renderer.ts";
@@ -176,3 +178,4 @@ export {
   type PagedSelectProps,
 } from "./ui/paged-select.tsx";
 export { ErrorBoundary, type ErrorBoundaryProps } from "./core/boundary.ts";
+export { Suspense, type SuspenseProps } from "./core/suspense.ts";

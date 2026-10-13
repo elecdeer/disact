@@ -22,13 +22,17 @@ const LINE_START_ORDERED = /^(\s*\d+)\./gm;
 
 /**
  * Discord の Markdown として解釈されないよう、文字列をエスケープする。
+ * atLineStart が false なら、文字列の先頭は行の途中にあるものとして扱う。
  * Discord はバックスラッシュの後ろの英数字以外の文字を文字どおりに表示する。
  */
-export const escapeMarkdown = (text: string): string => {
-  return text
+export const escapeMarkdown = (text: string, atLineStart = true): string => {
+  // 行の途中から始まる文字列は、先頭を行頭として扱わない（"集計 " に続く "-1" など）
+  const prefix = atLineStart ? "" : "a";
+  return (prefix + text)
     .replace(INLINE_SPECIAL, "\\$&")
     .replace(LINE_START_SPECIAL, "$1\\$2")
-    .replace(LINE_START_ORDERED, "$1\\.");
+    .replace(LINE_START_ORDERED, "$1\\.")
+    .slice(prefix.length);
 };
 
 /**
@@ -58,7 +62,9 @@ export const mdText = (
 ): MarkdownString => {
   let result = strings[0] ?? "";
   values.forEach((value, i) => {
-    result += isMarkdown(value) ? value.value : escapeMarkdown(String(value));
+    result += isMarkdown(value)
+      ? value.value
+      : escapeMarkdown(String(value), result === "" || result.endsWith("\n"));
     result += strings[i + 1] ?? "";
   });
   return rawMarkdown(result);

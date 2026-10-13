@@ -30,7 +30,30 @@ export interface HostNode<P = unknown> {
   readonly path: NodePath;
 }
 
-export type RenderedNode = HostNode | TextNode;
+/**
+ * Suspense の描画結果。中身の描画が間に合わなかった間は fallback を表示し、
+ * 中身ができたら content に入れて差し替える。
+ */
+export interface SuspenseNode {
+  readonly kind: "suspense";
+  readonly path: NodePath;
+  readonly fallback: readonly RenderedNode[];
+  /** 中身の描画結果。まだできていなければ undefined */
+  content: readonly RenderedNode[] | undefined;
+}
+
+export type RenderedNode = HostNode | TextNode | SuspenseNode;
+
+/** Suspense を展開した後の、host 要素と文字列だけのノード */
+export type PlainNode = HostNode | TextNode;
+
+/**
+ * Suspense のノードを、中身ができていれば中身、まだなら fallback に展開する。
+ */
+export const expandSuspense = (nodes: readonly RenderedNode[]): PlainNode[] =>
+  nodes.flatMap((node) =>
+    node.kind === "suspense" ? expandSuspense(node.content ?? node.fallback) : [node],
+  );
 
 /** 個数の制約 */
 export interface CountRange {

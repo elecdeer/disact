@@ -6,9 +6,10 @@ import {
   type Key,
 } from "./element.ts";
 import { isErrorBoundary } from "./boundary.ts";
+import { isSuspense } from "./suspense.ts";
 import { DisactError, formatPath } from "./errors.ts";
 import { callComponent, type ContextValues, type Fiber, getProviderContext } from "./hooks.ts";
-import { getHostDefinition, type NodePath, type RenderedNode } from "./host.ts";
+import { getHostDefinition, type NodePath, type RenderedNode, type SuspenseNode } from "./host.ts";
 import { jsonEqual, type JsonValue } from "./json.ts";
 import { isMarkdown } from "./markdown.ts";
 
@@ -24,6 +25,31 @@ export interface RendererOptions {
   readonly onWarning?: (message: string) => void;
   /** render 中の state 更新で描画し直す回数の上限。省略時は 25 */
   readonly maxRenderPasses?: number;
+  /** 現在時刻（ミリ秒）。テストで差し替える */
+  readonly now?: () => number;
+}
+
+export interface RenderOptions {
+  /**
+   * 描画の目的。省略時は "respond"
+   * - "respond": 応答に使う。Suspense の中身が deadline に間に合わなければ fallback を描画する
+   * - "lookup": handler を探すのに使う。Suspense は fallback も描画し、中身が deadline に
+   *   間に合えば中身も入れる。間に合わなかった中身は pending() で待てる
+   */
+  readonly mode?: "respond" | "lookup";
+  /** Suspense の中身を待つ期限（now() と同じ基準のミリ秒）。省略時は中身ができるまで待つ */
+  readonly deadline?: number;
+}
+
+/** 期限に間に合わず、fallback を表示している Suspense */
+export interface PendingSuspense {
+  readonly node: SuspenseNode;
+  /** 中身の描画が終わったら解決する。失敗しても reject せず、status で分かる */
+  readonly settled: Promise<void>;
+  readonly status: () =>
+    | { readonly kind: "pending" }
+    | { readonly kind: "done" }
+    | { readonly kind: "failed"; readonly error: unknown };
 }
 
 interface QueuedUpdate {
@@ -45,9 +71,11 @@ export interface Renderer {
    * キューにある更新を適用してから描画する。
    * 描画中に state が更新されたら、変化がなくなるまで描画し直す。
    */
-  readonly render: (root: unknown) => Promise<RenderedNode[]>;
+  readonly render: (root: unknown, options?: RenderOptions) => Promise<RenderedNode[]>;
   /** 現在の state を保存用の形で返す。state を持たないコンポーネントは含めない */
   readonly snapshot: () => StateSnapshot;
+  /** 最後の描画で期限に間に合わなかった Suspense（中身の中で新たに間に合わなかったものも含む） */
+  readonly pending: () => readonly PendingSuspense[];
 }
 
 /**
@@ -59,6 +87,9 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   const restorable = new Map(Object.entries(options.state ?? {}));
   let queue: QueuedUpdate[] = [];
   let visited = new Set<string>();
+  let pass: RenderOptions = {};
+  let pending: { suspense: PendingSuspense; prefix: string }[] = [];
+  const now = options.now ?? (() => Date.now());
   const warn = options.onWarning ?? ((message: string) => console.warn(message));
 
   /**
@@ -178,6 +209,58 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   };
 
   /**
+   * Suspense を描画する。中身と fallback は別の位置として描画する。
+   */
+  const renderSuspense = async (
+    element: DisactElement,
+    path: NodePath,
+    contexts: ContextValues,
+  ): Promise<RenderedNode[]> => {
+    const contentPath: NodePath = [...path, { name: "$content", id: "$content" }];
+    const fallbackPath: NodePath = [...path, { name: "$fallback", id: "$fallback" }];
+    const content = renderList(propOf(element, "children"), contentPath, "", contexts, false);
+    const renderFallback = () =>
+      renderList(propOf(element, "fallback"), fallbackPath, "", contexts, false);
+    // lookup では、fallback に置いたボタンも探せるよう常に fallback を描画する
+    const lookup = pass.mode === "lookup";
+
+    const timeout = propOf(element, "timeout");
+    const limits = [
+      pass.deadline,
+      typeof timeout === "number" ? now() + timeout : undefined,
+    ].filter((deadline) => deadline !== undefined);
+    const raced =
+      limits.length === 0
+        ? { done: true as const, value: await content }
+        : await raceDeadline(content, Math.min(...limits) - now());
+    if (raced.done && !lookup) return raced.value;
+
+    const node: SuspenseNode = {
+      kind: "suspense",
+      path,
+      fallback: await renderFallback(),
+      content: raced.done ? raced.value : undefined,
+    };
+    if (raced.done) return [node];
+
+    let status: ReturnType<PendingSuspense["status"]> = { kind: "pending" };
+    const settled = content.then(
+      (resolved) => {
+        node.content = resolved;
+        status = { kind: "done" };
+      },
+      (error: unknown) => {
+        status = { kind: "failed", error };
+      },
+    );
+    pending.push({
+      suspense: { node, settled, status: () => status },
+      prefix: contentPath.map((segment) => segment.id).join("/"),
+    });
+    return [node];
+  };
+
+  /**
    * ErrorBoundary を描画する。子の描画で例外が起きたら fallback を描画する。
    * 子と fallback は別の位置として描画し、state が混ざらないようにする。
    */
@@ -239,6 +322,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     }
 
     if (isErrorBoundary(element.type)) return renderBoundary(element, path, contexts);
+    if (isSuspense(element.type)) return renderSuspense(element, path, contexts);
 
     const fiber = fiberFor(path, element.type, contexts);
     const hookCountBefore = fiber.slots.length;
@@ -261,11 +345,13 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   return {
     hasPendingUpdates: () => queue.length > 0,
 
-    render: async (root) => {
+    render: async (root, renderOptions = {}) => {
       const maxPasses = options.maxRenderPasses ?? DEFAULT_MAX_RENDER_PASSES;
       applyQueue();
-      for (let pass = 0; pass < maxPasses; pass++) {
+      pass = renderOptions;
+      for (let count = 0; count < maxPasses; count++) {
         visited = new Set();
+        pending = [];
         const tree = await renderList(root, [], "", new Map(), false);
         if (!applyQueue()) {
           unmountUnvisited();
@@ -290,8 +376,18 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
         });
         if (Object.keys(states).length > 0) result[key] = states;
       }
+      // 描画が終わっていない Suspense の中身は、まだ state を復元していないので、保存済みの値を引き継ぐ
+      for (const [key, states] of restorable) {
+        if (result[key] !== undefined) continue;
+        const inPending = pending.some(
+          ({ prefix }) => key === prefix || key.startsWith(`${prefix}/`),
+        );
+        if (inPending) result[key] = states;
+      }
       return result;
     },
+
+    pending: () => pending.map(({ suspense }) => suspense),
   };
 };
 
@@ -323,6 +419,28 @@ const checkKeys = (
     warn(
       `${location}配列で描画する要素には key を指定してください。key が無いと、要素の増減で別の要素の state や handler と取り違えるおそれがあります`,
     );
+  }
+};
+
+/**
+ * Promise が ms ミリ秒以内に解決すればその値を返す。間に合わなければ done: false を返す。
+ * 間に合わなかった場合も、元の Promise はそのまま進む。
+ */
+const raceDeadline = async <T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<{ readonly done: true; readonly value: T } | { readonly done: false }> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ readonly done: false }>((resolve) => {
+    timer = setTimeout(() => resolve({ done: false }), Math.max(ms, 0));
+  });
+  const wrapped = promise.then((value) => ({ done: true, value }) as const);
+  // 期限を過ぎた後に失敗しても未処理の reject にならないようにする（失敗は呼び出し側が元の Promise で扱う）
+  wrapped.catch(() => {});
+  try {
+    return await Promise.race([wrapped, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 };
 
