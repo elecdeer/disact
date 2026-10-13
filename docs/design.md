@@ -138,7 +138,7 @@ custom_id → instanceId / path / event を取り出す
 - Bot とは HTTP で接続する。シミュレータが署名した interaction を Bot の Interactions Endpoint に送り、Bot は本番と同じコードのまま、公開鍵と `rest.baseUrl` だけを差し替える。Workers や Durable Object を含めて本番と同じ経路で動く
 - Bot が使う Discord API（コマンドの登録、webhook での編集・削除・追加のメッセージ、callback）を本物と同じパスで受ける
 - UI とのやり取りは oRPC にする。状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は event iterator で送り、操作は zod で検証してから処理する。操作するユーザーを切り替えられる
-- Markdown は discord-markdown-parser（Discord と同じ simple-markdown ベース）で構文木にして React で描画する。箇条書きは行内のパーサーで扱えないため、独自のルールを足す
+- Markdown は marked で構文木にして React で描画する。Discord 独自の書式（`__` の下線・スポイラー・subtext・`>>>`・メンション・タイムスタンプ）は拡張で足し、Discord に無い書式（表・水平線・画像・HTML など）は無効にする
 - ログの JSON は shiki で色付けする（JSON の文法とテーマだけを読み込む）
 - custom_id は `disact/testing` の `decodeCustomId` で解読し、view・バージョン・埋め込まれた props と state を表示する。ログの custom_id を押すか、メッセージの部品を右クリックするか、貼り付けて開く
 

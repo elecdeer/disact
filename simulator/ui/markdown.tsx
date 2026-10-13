@@ -1,51 +1,6 @@
-import { rulesExtended, SimpleMarkdown } from "discord-markdown-parser";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import type { SimState } from "../src/shared/types.ts";
-
-/** Markdown の構文木のノード */
-interface MarkdownNode {
-  readonly type: string;
-  readonly [key: string]: unknown;
-}
-
-/**
- * 行頭の箇条書き（`- ` `* ` `1. `）。discord-markdown-parser は行内のパーサーなので、
- * 標準の list のルール（ブロック用）は使えず、subtext と同じやり方で行単位に読む。
- * 見出しと subtext のルールは直前のキャプチャの最後のグループが改行かで行頭を判定するので、改行を最後のグループにする。
- */
-const listRule = {
-  order: (rulesExtended.subtext?.order ?? 0) - 0.1,
-  // 第 3 引数は直前に読んだ文字列。最初は空文字列になる
-  match: (source: string, _state: object, prevCapture: string) =>
-    prevCapture === "" || prevCapture.endsWith("\n")
-      ? /^ *([-*]|\d+\.) +([^\n]+?)(\n|$)/.exec(source)
-      : null,
-  parse: (
-    capture: readonly string[],
-    parse: (source: string, state: object) => unknown,
-    state: object,
-  ) => ({ marker: capture[1], content: parse(capture[2] ?? "", state) }),
-};
-
-// Bot のメッセージでは名前付きのリンクも使えるので、extended のルールを使う
-const parser = SimpleMarkdown.parserFor({ ...rulesExtended, list: listRule });
-
-/**
- * Discord の Markdown を構文木にする。
- */
-export const parseMarkdown = (source: string): readonly MarkdownNode[] =>
-  toNodes(parser(source, { inline: true }));
-
-/**
- * パーサーの出力を MarkdownNode の配列として読む。
- */
-const toNodes = (value: unknown): readonly MarkdownNode[] =>
-  Array.isArray(value)
-    ? value.filter(
-        (item): item is MarkdownNode =>
-          typeof item === "object" && item !== null && typeof item.type === "string",
-      )
-    : [];
+import { type MarkdownNode, parseDiscordMarkdown, toNodes } from "./discord-markdown.ts";
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -91,13 +46,39 @@ export const formatTimestamp = (seconds: number, format: string, now = Date.now(
 const MENTION = "rounded-sm bg-mention px-0.5 font-medium text-[#c9cdfb]";
 
 /**
+ * スポイラー。押すと中身を表示する。
+ */
+const Spoiler = (props: { children: ReactNode }): ReactNode => {
+  const [revealed, setRevealed] = useState(false);
+  return revealed ? (
+    <span className="rounded-sm bg-surface-darker/40">{props.children}</span>
+  ) : (
+    <button
+      type="button"
+      className="cursor-pointer rounded-sm bg-surface-darker text-transparent select-none hover:bg-surface-darker/80"
+      title="スポイラーを表示"
+      onClick={() => setRevealed(true)}
+    >
+      {props.children}
+    </button>
+  );
+};
+
+/**
  * 構文木のノードを描画する。
  */
 const renderNode = (node: MarkdownNode, state: SimState): ReactNode => {
-  const children = (): ReactNode => renderNodes(toNodes(node.content), state);
+  const children = (): ReactNode => renderNodes(toNodes(node.tokens), state);
   switch (node.type) {
+    case "paragraph":
+      return <div>{children()}</div>;
     case "text":
-      return str(node.content);
+      // リストの項目の中の text は、さらに行内の書式を持つ
+      return Array.isArray(node.tokens) ? children() : str(node.text);
+    case "escape":
+      return str(node.text);
+    case "space":
+      return null;
     case "br":
       return <br />;
     case "strong":
@@ -106,77 +87,71 @@ const renderNode = (node: MarkdownNode, state: SimState): ReactNode => {
       return <em>{children()}</em>;
     case "underline":
       return <u>{children()}</u>;
-    case "strikethrough":
+    case "del":
       return <s>{children()}</s>;
     case "spoiler":
-      return (
-        <span className="rounded-sm bg-surface-darker text-transparent transition-colors hover:bg-surface-darker/40 hover:text-inherit">
-          {children()}
-        </span>
-      );
-    case "inlineCode":
+      return <Spoiler>{children()}</Spoiler>;
+    case "codespan":
       return (
         <code className="rounded-sm bg-surface-darker px-1 font-mono text-[0.85em]">
-          {str(node.content)}
+          {str(node.text)}
         </code>
       );
-    case "codeBlock":
+    case "code":
       return (
         <pre className="my-1 overflow-x-auto rounded border border-surface-darker bg-surface-dark p-2 font-mono text-[0.85em]">
-          {str(node.content)}
+          {str(node.text)}
         </pre>
       );
-    case "blockQuote":
-      return <div className="border-l-4 border-secondary pl-3">{children()}</div>;
+    case "blockquote":
+      return <div className="my-0.5 border-l-4 border-secondary pl-3">{children()}</div>;
     case "heading": {
-      const size = node.level === 1 ? "text-2xl" : node.level === 2 ? "text-xl" : "text-base";
-      return <div className={`my-1 font-bold ${size}`}>{children()}</div>;
+      const size = node.depth === 1 ? "text-2xl" : node.depth === 2 ? "text-xl" : "text-base";
+      return <div className={`mt-2 mb-1 font-bold ${size}`}>{children()}</div>;
     }
     case "subtext":
       return <div className="text-xs text-muted">{children()}</div>;
-    case "list":
-      return (
-        <div className="flex gap-2 pl-1">
-          <span className="text-muted">
-            {/^\d/.test(str(node.marker)) ? str(node.marker) : "•"}
-          </span>
-          <span>{children()}</span>
-        </div>
+    case "list": {
+      const items = toNodes(node.items).map((item, index) => (
+        // 項目の並びは変わらないので、位置を key にする
+        <li key={index}>{renderNodes(toNodes(item.tokens), state)}</li>
+      ));
+      return node.ordered === true ? (
+        <ol className="list-decimal pl-6" start={typeof node.start === "number" ? node.start : 1}>
+          {items}
+        </ol>
+      ) : (
+        <ul className="list-disc pl-6">{items}</ul>
       );
+    }
     case "link":
-    case "url":
-    case "autolink":
       return (
         <a
           className="text-[#00a8fc] hover:underline"
-          href={str(node.target)}
+          href={str(node.href)}
           target="_blank"
           rel="noreferrer"
         >
           {children()}
         </a>
       );
-    case "user": {
+    case "userMention": {
       const user = state.users.find((item) => item.id === node.id);
       return <span className={MENTION}>@{user?.globalName ?? str(node.id)}</span>;
     }
-    case "role": {
+    case "roleMention": {
       const role = state.roles.find((item) => item.id === node.id);
       return <span className={MENTION}>@{role?.name ?? str(node.id)}</span>;
     }
-    case "channel": {
+    case "channelMention": {
       const channel = state.channels.find((item) => item.id === node.id);
       return <span className={MENTION}>#{channel?.name ?? str(node.id)}</span>;
     }
     case "everyone":
-      return <span className={MENTION}>@everyone</span>;
-    case "here":
-      return <span className={MENTION}>@here</span>;
+      return <span className={MENTION}>@{str(node.name)}</span>;
     case "slashCommand":
-      return <span className={MENTION}>/{str(node.fullName)}</span>;
-    case "guildNavigation":
-      return <span className={MENTION}>{str(node.navigation)}</span>;
-    case "emoji":
+      return <span className={MENTION}>/{str(node.name)}</span>;
+    case "customEmoji":
       return (
         <img
           className="inline-block size-[1.375em] align-bottom"
@@ -185,22 +160,20 @@ const renderNode = (node: MarkdownNode, state: SimState): ReactNode => {
           title={`:${str(node.name)}:`}
         />
       );
-    case "twemoji":
-      return str(node.name);
     case "timestamp": {
-      const seconds = Number(node.timestamp);
-      const date = new Date(seconds * 1000);
+      const seconds = typeof node.seconds === "number" ? node.seconds : 0;
       return (
         <span
           className="rounded-sm bg-surface-darker/60 px-0.5"
-          title={date.toLocaleString("ja-JP")}
+          title={new Date(seconds * 1000).toLocaleString("ja-JP")}
         >
           {formatTimestamp(seconds, str(node.format))}
         </span>
       );
     }
     default:
-      return Array.isArray(node.content) ? children() : str(node.content);
+      // 対応していない書式は、元の文字のまま出す
+      return str(node.raw);
   }
 };
 
@@ -218,6 +191,6 @@ const renderNodes = (nodes: readonly MarkdownNode[], state: SimState): ReactNode
  */
 export const Markdown = (props: { source: string; state: SimState }): ReactNode => (
   <div className="leading-[1.375] break-words whitespace-pre-wrap">
-    {renderNodes(parseMarkdown(props.source), props.state)}
+    {renderNodes(parseDiscordMarkdown(props.source), props.state)}
   </div>
 );
