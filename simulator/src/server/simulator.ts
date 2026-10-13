@@ -3,6 +3,7 @@ import type {
   SimAction,
   SimChannel,
   SimCommand,
+  SimInteraction,
   SimLogEntry,
   SimMessage,
   SimModal,
@@ -81,6 +82,10 @@ export interface SimulatorOptions {
   readonly fetch?: typeof fetch;
   /** Bot の応答を待つ時間。Discord と同じく、既定は 3 秒 */
   readonly responseTimeoutMs?: number;
+  /** 前回の起動時に登録されていたコマンド */
+  readonly initialCommands?: readonly SimCommand[];
+  /** Bot がコマンドを登録し直したときに呼ばれる。再起動しても残すために保存する */
+  readonly onCommandsChange?: (commands: readonly SimCommand[]) => void;
 }
 
 export interface Simulator {
@@ -109,17 +114,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const createSimulator = (options: SimulatorOptions): Simulator => {
   const fetchImpl = options.fetch ?? fetch;
   const responseTimeoutMs = options.responseTimeoutMs ?? 3000;
-  let nextId = 1_000_000_000_000_000_000n;
+  // 保存してあったコマンドの ID と重ならないよう、それより大きい ID から振る
+  let nextId = (options.initialCommands ?? []).reduce(
+    (max, command) =>
+      /^\d+$/.test(command.id) && BigInt(command.id) > max ? BigInt(command.id) : max,
+    1_000_000_000_000_000_000n,
+  );
   let logId = 0;
   const newId = (): string => {
     nextId += 1n;
     return nextId.toString();
   };
 
-  let commands: SimCommand[] = [];
+  let commands: readonly SimCommand[] = options.initialCommands ?? [];
   let messages: SimMessage[] = [];
   let modals: Record<string, SimModal> = {};
   let logs: SimLogEntry[] = [];
+  let interactions: Record<string, SimInteraction> = {};
   const tokens = new Map<string, TokenContext>();
   const listeners = new Set<(state: SimState) => void>();
 
@@ -134,6 +145,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     messages,
     modals,
     logs,
+    interactions,
   });
 
   const notify = (): void => {
@@ -141,9 +153,50 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     for (const listener of listeners) listener(state);
   };
 
-  const log = (direction: SimLogEntry["direction"], summary: string, payload: unknown): void => {
+  const log = (
+    direction: SimLogEntry["direction"],
+    summary: string,
+    payload: unknown,
+    details: Partial<Pick<SimLogEntry, "interactionId" | "status" | "durationMs" | "error">> = {},
+  ): void => {
     logId += 1;
-    logs = [...logs, { id: logId, time: Date.now(), direction, summary, payload }].slice(-MAX_LOGS);
+    const status = details.status;
+    logs = [
+      ...logs,
+      {
+        id: logId,
+        time: Date.now(),
+        direction,
+        summary,
+        payload,
+        interactionId: details.interactionId,
+        status,
+        durationMs: details.durationMs,
+        error: details.error ?? (status !== undefined && status >= 400),
+      },
+    ].slice(-MAX_LOGS);
+    pruneInteractions();
+  };
+
+  /**
+   * ログから消えた interaction の記録を消す。
+   */
+  const pruneInteractions = (): void => {
+    const alive = new Set(logs.map((entry) => entry.interactionId));
+    interactions = Object.fromEntries(Object.entries(interactions).filter(([id]) => alive.has(id)));
+  };
+
+  /**
+   * interaction に関わったメッセージを記録する。
+   */
+  const relate = (token: string, messageId: string | undefined): void => {
+    const interaction = interactions[token];
+    if (interaction === undefined || messageId === undefined) return;
+    if (interaction.messageIds.includes(messageId)) return;
+    interactions = {
+      ...interactions,
+      [token]: { ...interaction, messageIds: [...interaction.messageIds, messageId] },
+    };
   };
 
   const userOf = (id: string): SimUser => USERS.find((user) => user.id === id) ?? DEFAULT_USER;
@@ -254,9 +307,22 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   /**
    * interaction に共通のフィールドを作り、token の宛先を登録する。
    */
-  const interactionBase = (type: number, context: Omit<TokenContext, "originalMessageId">) => {
+  const interactionBase = (
+    type: number,
+    context: Omit<TokenContext, "originalMessageId">,
+    label: string,
+  ) => {
     const token = `sim-${newId()}`;
     tokens.set(token, { ...context, originalMessageId: undefined });
+    interactions = {
+      ...interactions,
+      [token]: {
+        id: token,
+        label,
+        userId: context.userId,
+        messageIds: context.sourceMessageId === undefined ? [] : [context.sourceMessageId],
+      },
+    };
     const user = userOf(context.userId);
     const channel = CHANNELS.find((item) => item.id === context.channelId) ?? CHANNELS[0];
     return {
@@ -299,6 +365,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       components: Array.isArray(data.components) ? data.components : [],
       ephemeralTo: (flags & FLAG_EPHEMERAL) !== 0 ? context.userId : undefined,
       failures: {},
+      editedAt: undefined,
       interaction:
         context.kind === "command" && context.commandName !== undefined
           ? { userId: context.userId, commandName: context.commandName }
@@ -316,6 +383,8 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       return {
         ...message,
         status: "ok",
+        // defer した応答（考え中…）を埋めるのは、Discord でも編集として表示しない
+        editedAt: message.status === "thinking" ? message.editedAt : Date.now(),
         // ephemeral などのフラグは編集で変えられないので、元のフラグを保つ
         flags:
           typeof data.flags === "number"
@@ -361,6 +430,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         };
         break;
     }
+    relate(token, context.originalMessageId);
   };
 
   /**
@@ -380,6 +450,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       return;
     }
     const message = addMessage(context, { flags: FLAG_EPHEMERAL }, "failed");
+    relate(token, message.id);
     messages = messages.map((item) =>
       item.id === message.id ? { ...item, failures: { [context.userId]: reason } } : item,
     );
@@ -406,8 +477,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     const body = JSON.stringify(interaction);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = sign(null, Buffer.from(timestamp + body), options.privateKey).toString("hex");
-    log("→", summary, interaction);
+    log("→", summary, interaction, { interactionId: token });
     notify();
+    const startedAt = performance.now();
     try {
       const response = await fetchImpl(options.botUrl, {
         method: "POST",
@@ -421,7 +493,11 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       });
       const text = await response.text();
       const parsed: unknown = text === "" ? undefined : safeJson(text);
-      log("←", `応答 ${response.status}`, parsed ?? text);
+      log("←", `応答 ${response.status}`, parsed ?? text, {
+        interactionId: token,
+        status: response.status,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       if (response.ok) {
         clearFailure(token);
         applyResponse(token, parsed);
@@ -433,7 +509,11 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         error instanceof DOMException && error.name === "TimeoutError"
           ? `Bot が ${responseTimeoutMs / 1000} 秒以内に応答しませんでした`
           : `Bot に送信できませんでした: ${String(error)}`;
-      log("←", reason, undefined);
+      log("←", reason, undefined, {
+        interactionId: token,
+        durationMs: Math.round(performance.now() - startedAt),
+        error: true,
+      });
       reportFailure(token, reason);
     }
     notify();
@@ -446,30 +526,40 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       case "command": {
         const command = commands.find((item) => item.name === action.name);
         if (command === undefined) return;
-        const { token, body } = interactionBase(2, {
-          userId: action.userId,
-          channelId: action.channelId,
-          kind: "command",
-          commandName: command.name,
-          sourceMessageId: undefined,
-        });
+        const label = `/${command.name}`;
+        const { token, body } = interactionBase(
+          2,
+          {
+            userId: action.userId,
+            channelId: action.channelId,
+            kind: "command",
+            commandName: command.name,
+            sourceMessageId: undefined,
+          },
+          label,
+        );
         await send(
           token,
           { ...body, data: { id: command.id, name: command.name, type: 1 } },
-          `/${command.name}`,
+          label,
         );
         return;
       }
       case "component": {
         const message = messages.find((item) => item.id === action.messageId);
         if (message === undefined) return;
-        const { token, body } = interactionBase(3, {
-          userId: action.userId,
-          channelId: message.channelId,
-          kind: "component",
-          commandName: undefined,
-          sourceMessageId: message.id,
-        });
+        const label = componentLabel(message.components, action.customId);
+        const { token, body } = interactionBase(
+          3,
+          {
+            userId: action.userId,
+            channelId: message.channelId,
+            kind: "component",
+            commandName: undefined,
+            sourceMessageId: message.id,
+          },
+          label,
+        );
         const values = action.values ?? [];
         const data =
           action.componentType === 2
@@ -480,11 +570,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
                 values,
                 resolved: resolvedFor(action.componentType, values),
               };
-        await send(
-          token,
-          { ...body, message: apiMessage(message), data },
-          `component ${action.customId}`,
-        );
+        await send(token, { ...body, message: apiMessage(message), data }, label);
         return;
       }
       case "modal-submit": {
@@ -493,13 +579,18 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         const { [action.userId]: _, ...rest } = modals;
         modals = rest;
         const source = messages.find((item) => item.id === modal.sourceMessageId);
-        const { token, body } = interactionBase(5, {
-          userId: action.userId,
-          channelId: source?.channelId ?? CHANNELS[0]?.id ?? "",
-          kind: "modal",
-          commandName: undefined,
-          sourceMessageId: source?.id,
-        });
+        const label = `modal「${modal.title}」を送信`;
+        const { token, body } = interactionBase(
+          5,
+          {
+            userId: action.userId,
+            channelId: source?.channelId ?? CHANNELS[0]?.id ?? "",
+            kind: "modal",
+            commandName: undefined,
+            sourceMessageId: source?.id,
+          },
+          label,
+        );
         const { components, resolved } = submittedComponents(modal, action.values);
         await send(
           token,
@@ -508,7 +599,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
             ...(source === undefined ? {} : { message: apiMessage(source) }),
             data: { custom_id: modal.customId, components, resolved },
           },
-          `modal ${modal.title}`,
+          label,
         );
         return;
       }
@@ -520,12 +611,14 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       }
       case "clear-logs":
         logs = [];
+        interactions = {};
         notify();
         return;
       case "reset":
         messages = [];
         modals = {};
         logs = [];
+        interactions = {};
         tokens.clear();
         notify();
         return;
@@ -570,11 +663,22 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
 
   // ---------------------------------------------------------------- Bot からの Discord API
 
-  const handleDiscordApi = (
-    method: string,
-    path: string,
-    body: unknown,
-  ): ApiResponse | undefined => {
+  /** Discord API の呼び出しを処理した結果と、ログに残す内容 */
+  interface ApiResult {
+    readonly response: ApiResponse;
+    readonly summary: string;
+    readonly interactionId?: string;
+  }
+
+  const unknownWebhook: ApiResponse = {
+    status: 404,
+    body: { message: "Unknown Webhook", code: 10015 },
+  };
+
+  /**
+   * Bot からの Discord API の呼び出しを処理する。対応していないものは undefined。
+   */
+  const routeDiscordApi = (method: string, path: string, body: unknown): ApiResult | undefined => {
     const commandsPath = /^\/applications\/[^/]+(?:\/guilds\/[^/]+)?\/commands$/.exec(path);
     if (commandsPath !== null) {
       if (method === "PUT" && Array.isArray(body)) {
@@ -583,51 +687,90 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
           name: typeof command.name === "string" ? command.name : "",
           description: typeof command.description === "string" ? command.description : "",
         }));
-        log("←", `コマンドを登録しました（${commands.length} 件）`, body);
-        notify();
-        return { status: 200, body: commands };
+        options.onCommandsChange?.(commands);
+        return {
+          response: { status: 200, body: commands },
+          summary: `コマンドを登録しました（${commands.length} 件）`,
+        };
       }
-      if (method === "GET") return { status: 200, body: commands };
+      if (method === "GET") {
+        return { response: { status: 200, body: commands }, summary: "コマンドの一覧を取得" };
+      }
     }
 
     const webhook = /^\/webhooks\/[^/]+\/([^/]+)(\/messages\/@original)?$/.exec(path);
     if (webhook !== null) {
-      const context = tokens.get(webhook[1] ?? "");
-      if (context === undefined)
-        return { status: 404, body: { message: "Unknown Webhook", code: 10015 } };
+      const token = webhook[1] ?? "";
+      const context = tokens.get(token);
+      const original = webhook[2] !== undefined;
       const data = isRecord(body) ? body : {};
-      if (webhook[2] !== undefined && method === "PATCH") {
-        log("←", "元のメッセージを編集", body);
-        if (
-          context.originalMessageId === undefined ||
-          !editMessage(context.originalMessageId, data)
-        ) {
-          return { status: 404, body: { message: "Unknown Message", code: 10008 } };
+      if (original && method === "PATCH") {
+        const edited =
+          context?.originalMessageId !== undefined && editMessage(context.originalMessageId, data);
+        return {
+          response:
+            context === undefined
+              ? unknownWebhook
+              : edited
+                ? { status: 200, body: data }
+                : { status: 404, body: { message: "Unknown Message", code: 10008 } },
+          summary: "元のメッセージを編集",
+          interactionId: token,
+        };
+      }
+      if (original && method === "DELETE") {
+        if (context !== undefined) {
+          messages = messages.filter((message) => message.id !== context.originalMessageId);
         }
-        notify();
-        return { status: 200, body: data };
+        return {
+          response: context === undefined ? unknownWebhook : { status: 204, body: undefined },
+          summary: "元のメッセージを削除",
+          interactionId: token,
+        };
       }
-      if (webhook[2] !== undefined && method === "DELETE") {
-        messages = messages.filter((message) => message.id !== context.originalMessageId);
-        notify();
-        return { status: 204, body: undefined };
-      }
-      if (webhook[2] === undefined && method === "POST") {
-        log("←", "追加のメッセージ", body);
-        addMessage({ ...context, kind: "component" }, data, "ok");
-        notify();
-        return { status: 200, body: data };
+      if (!original && method === "POST") {
+        if (context === undefined) {
+          return { response: unknownWebhook, summary: "追加のメッセージ", interactionId: token };
+        }
+        const message = addMessage({ ...context, kind: "component" }, data, "ok");
+        relate(token, message.id);
+        return {
+          response: { status: 200, body: data },
+          summary: "追加のメッセージ",
+          interactionId: token,
+        };
       }
     }
 
     const callback = /^\/interactions\/[^/]+\/([^/]+)\/callback$/.exec(path);
     if (callback !== null && method === "POST") {
-      log("←", "callback で応答", body);
-      applyResponse(callback[1] ?? "", body);
-      notify();
-      return { status: 204, body: undefined };
+      const token = callback[1] ?? "";
+      applyResponse(token, body);
+      return {
+        response: { status: 204, body: undefined },
+        summary: "callback で応答",
+        interactionId: token,
+      };
     }
     return undefined;
+  };
+
+  const handleDiscordApi = (
+    method: string,
+    path: string,
+    body: unknown,
+  ): ApiResponse | undefined => {
+    const result = routeDiscordApi(method, path, body);
+    // 未対応の API も、Bot の不具合に気づけるようログに残す
+    log("←", result?.summary ?? `未対応の API: ${method} ${path}`, body, {
+      interactionId:
+        result?.interactionId !== undefined && result.interactionId in interactions
+          ? result.interactionId
+          : undefined,
+      status: result?.response.status ?? 404,
+    });
+    notify();
+    return result?.response;
   };
 
   return {
@@ -639,6 +782,32 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     handleAction,
     handleDiscordApi,
   };
+};
+
+/**
+ * custom_id が一致する部品を探し、ログに出す名前（ボタンのラベルなど）を作る。
+ */
+export const componentLabel = (components: readonly unknown[], customId: string): string => {
+  const stack: unknown[] = [...components];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (Array.isArray(item)) {
+      stack.push(...item);
+    } else if (isRecord(item)) {
+      if (item.custom_id === customId) {
+        const name =
+          typeof item.label === "string"
+            ? item.label
+            : typeof item.placeholder === "string"
+              ? item.placeholder
+              : undefined;
+        const kind = item.type === 2 ? "ボタン" : "セレクトメニュー";
+        return name === undefined ? kind : `${kind}「${name}」`;
+      }
+      stack.push(...Object.values(item));
+    }
+  }
+  return "部品の操作";
 };
 
 /**

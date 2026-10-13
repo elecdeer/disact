@@ -14,6 +14,7 @@ const STATE: SimState = {
   messages: [],
   modals: {},
   logs: [],
+  interactions: {},
 };
 
 /**

@@ -383,3 +383,139 @@ describe("ログのクリア", () => {
     }).toStrictEqual({ logs: [], messages: 1 });
   });
 });
+
+describe("ログと関係する記録", () => {
+  test("1 回の操作のログと、応答で作られ編集されたメッセージを interaction ごとにまとめる", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Report = defineView("report", () => (
+      <Suspense timeout={0} fallback={<TextDisplay>集計中</TextDisplay>}>
+        <Slow />
+      </Suspense>
+    ));
+    const { simulator, tasks } = setup({ report: Report });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "report",
+    });
+    const editedBefore = simulator.getState().messages[0]?.editedAt;
+    gate.resolve();
+    await tasks.drain();
+    const state = simulator.getState();
+    const [interaction] = Object.values(state.interactions);
+
+    expect({
+      interaction: { label: interaction?.label, messageIds: interaction?.messageIds },
+      logs: state.logs
+        .filter((entry) => entry.interactionId === interaction?.id)
+        .map((entry) => [entry.summary, entry.status, entry.error]),
+      editedBefore,
+      edited: typeof state.messages[0]?.editedAt,
+    }).toStrictEqual({
+      interaction: { label: "/report", messageIds: [state.messages[0]?.id] },
+      logs: [
+        ["/report", undefined, false],
+        ["応答 200", 200, false],
+        ["元のメッセージを編集", 200, false],
+      ],
+      editedBefore: undefined,
+      edited: "number",
+    });
+  });
+
+  test("部品の操作は、ボタンのラベルで記録する", async () => {
+    const { simulator } = setup({ counter: Counter });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+    const [created] = simulator.getState().messages;
+
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "\\+1"),
+      componentType: 2,
+    });
+
+    expect(
+      Object.values(simulator.getState().interactions).map((interaction) => interaction.label),
+    ).toStrictEqual(["/counter", "ボタン「+1」"]);
+  });
+
+  test("defer した応答を最初に埋めるのは、編集として扱わない", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Deferred = defineView("deferred", () => <Slow />);
+    const { simulator, tasks } = setup({ deferred: Deferred });
+
+    const running = simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "deferred",
+    });
+    await running;
+    const status = simulator.getState().messages[0]?.status;
+    gate.resolve();
+    await tasks.drain();
+
+    expect({ status, editedAt: simulator.getState().messages[0]?.editedAt }).toStrictEqual({
+      status: "thinking",
+      editedAt: undefined,
+    });
+  });
+
+  test("対応していない API の呼び出しも、失敗としてログに残す", () => {
+    const { simulator } = setup({});
+
+    const response = simulator.handleDiscordApi("GET", "/channels/1/messages", undefined);
+    const last = simulator.getState().logs.at(-1);
+
+    expect({
+      response,
+      log: [last?.summary, last?.status, last?.error],
+    }).toStrictEqual({
+      response: undefined,
+      log: ["未対応の API: GET /channels/1/messages", 404, true],
+    });
+  });
+});
+
+describe("コマンドの保存", () => {
+  test("保存してあったコマンドで始め、登録し直したら通知する。新しい ID は保存してあった ID と重ならない", () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const saved: (readonly string[])[] = [];
+    const simulator = createSimulator({
+      botUrl: "http://bot/interactions",
+      privateKey,
+      publicKeyHex: "",
+      initialCommands: [{ id: "1000000000000000050", name: "old", description: "" }],
+      onCommandsChange: (commands) => saved.push(commands.map((command) => command.name)),
+    });
+    const initial = simulator.getState().commands.map((command) => command.name);
+
+    simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+      { name: "new", description: "" },
+    ]);
+    const [registered] = simulator.getState().commands;
+
+    expect({
+      initial,
+      saved,
+      newer: BigInt(registered?.id ?? "0") > 1_000_000_000_000_000_050n,
+    }).toStrictEqual({ initial: ["old"], saved: [["new"]], newer: true });
+  });
+});

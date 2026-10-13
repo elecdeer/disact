@@ -48,6 +48,8 @@ export interface SimMessage {
    * Discord と同じく、操作したユーザーにだけ見せ、次の操作が成功したら消す
    */
   readonly failures: Readonly<Record<string, string>>;
+  /** 最後に編集された時刻。defer した応答を最初に埋めたときは編集に数えない */
+  readonly editedAt: number | undefined;
   /** コマンドへの応答なら、実行したユーザーとコマンド名 */
   readonly interaction: { readonly userId: string; readonly commandName: string } | undefined;
 }
@@ -70,6 +72,24 @@ export interface SimLogEntry {
   readonly direction: "→" | "←";
   readonly summary: string;
   readonly payload: unknown;
+  /** どの interaction に関するものか（interaction の token）。コマンドの登録などは undefined */
+  readonly interactionId: string | undefined;
+  /** HTTP のステータス。送信に失敗したときは undefined */
+  readonly status: number | undefined;
+  /** Bot が応答するまでにかかった時間 */
+  readonly durationMs: number | undefined;
+  /** 失敗を表す記録か（4xx・5xx の応答、送信の失敗、未対応の API など） */
+  readonly error: boolean;
+}
+
+/** UI からの 1 回の操作で Bot とやり取りした interaction */
+export interface SimInteraction {
+  readonly id: string;
+  /** 操作の内容（"/counter" など） */
+  readonly label: string;
+  readonly userId: string;
+  /** 操作した、または応答で作られた・編集されたメッセージ */
+  readonly messageIds: readonly string[];
 }
 
 export interface SimState {
@@ -84,6 +104,8 @@ export interface SimState {
   /** ユーザー ID ごとの、表示中の modal */
   readonly modals: Readonly<Record<string, SimModal>>;
   readonly logs: readonly SimLogEntry[];
+  /** ログに残っている interaction（ID ごと） */
+  readonly interactions: Readonly<Record<string, SimInteraction>>;
 }
 
 /** custom_id を読み取った結果 */

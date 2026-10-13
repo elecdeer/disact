@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname, join } from "node:path";
 import { RPCHandler } from "@orpc/server/node";
 import type { Connect, HttpServer, Logger, Plugin } from "vite-plus";
+import { loadCommands, saveCommands } from "./commands-file.ts";
 import { loadKeys, type SimulatorKeys } from "./keys.ts";
 import { createRouter } from "./router.ts";
 import { createSimulator } from "./simulator.ts";
@@ -46,8 +48,17 @@ const sendJson = (response: ServerResponse, status: number, body: unknown): void
 /**
  * Discord API のモックと UI 向けの RPC を処理するミドルウェアを作る。
  */
-const createMiddleware = (options: SimulatorPluginOptions, keys: SimulatorKeys) => {
-  const simulator = createSimulator({ botUrl: options.botUrl, ...keys });
+const createMiddleware = async (options: SimulatorPluginOptions, keys: SimulatorKeys) => {
+  // 登録されたコマンドは鍵と同じ場所に保存し、Vite が再起動しても登録し直さずに済むようにする
+  const commandsPath = join(dirname(options.keyPath), "commands.json");
+  const simulator = createSimulator({
+    botUrl: options.botUrl,
+    ...keys,
+    initialCommands: await loadCommands(commandsPath),
+    onCommandsChange: (commands) => {
+      saveCommands(commandsPath, commands).catch((error: unknown) => console.error(error));
+    },
+  });
   const rpc = new RPCHandler(createRouter(simulator));
 
   const handle = async (
@@ -118,12 +129,12 @@ export const disactSimulator = (options: SimulatorPluginOptions): Plugin => {
     // 返り値の関数ではなくここで登録すると、Vite の内部のミドルウェアより先に処理される
     configureServer: async (server) => {
       const keys = await loadKeys(options.keyPath);
-      server.middlewares.use(createMiddleware(options, keys));
+      server.middlewares.use(await createMiddleware(options, keys));
       printSetup(server.httpServer, server.config.logger, options, keys);
     },
     configurePreviewServer: async (server) => {
       const keys = await loadKeys(options.keyPath);
-      server.middlewares.use(createMiddleware(options, keys));
+      server.middlewares.use(await createMiddleware(options, keys));
       printSetup(server.httpServer, server.config.logger, options, keys);
     },
   };
