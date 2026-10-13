@@ -76,7 +76,7 @@ describe("Profile", () => {
     expect(screen.texts()).toStrictEqual([
       `### ${TEST_USER.global_name}`,
       "（自己紹介はまだありません）",
-      "-# disact のサンプル",
+      "-# disact の[サンプル](https://github.com/elecdeer/disact)",
     ]);
   });
 
@@ -115,16 +115,16 @@ describe("ServerStatus", () => {
     const { screen } = await renderView(ServerStatus, { delayMs: DELAY_MS });
     const first = screen.texts();
 
-    const stats = await screen.findByText(/^💬 直近 24 時間の発言: /);
+    const stats = await screen.findByText(/^💬 直近 24 時間の発言: \*\*/);
 
     expect({ first, stats }).toStrictEqual({
       first: [
         "## サーバーの状態",
-        "👥 メンバー: 42 人",
+        "👥 メンバー: **42** 人",
         "💬 直近 24 時間の発言を集計中…",
         "⚠️ 天気を取得できませんでした: 天気の API が応答しませんでした",
       ],
-      stats: "💬 直近 24 時間の発言: 1,234 件",
+      stats: expect.stringMatching(/^💬 直近 24 時間の発言: \*\*1,234\*\* 件（<t:\d+:R>に集計）$/),
     });
   });
 

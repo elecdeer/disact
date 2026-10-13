@@ -16,8 +16,10 @@ import {
   Section,
   Separator,
   type StateStore,
+  Subtext,
   Suspense,
   TextDisplay,
+  Timestamp,
   useInteraction,
   useModal,
   useState,
@@ -137,13 +139,20 @@ export const Profile = defineView({ name: "profile", storage: "store" }, () => {
       <Section
         accessory={<Button onClick={() => edit.open({ current: profile.nickname })}>編集</Button>}
       >
-        <TextDisplay>{mdText`### ${profile.nickname}`}</TextDisplay>
+        {/* 書式は小文字のタグでも書ける。中の文字列はエスケープされる */}
+        <TextDisplay>
+          <h3>{profile.nickname}</h3>
+        </TextDisplay>
         <TextDisplay>
           {profile.bio === "" ? "（自己紹介はまだありません）" : profile.bio}
         </TextDisplay>
       </Section>
       <Separator />
-      <TextDisplay>{mdText`-# disact のサンプル`}</TextDisplay>
+      <TextDisplay>
+        <Subtext>
+          disact の<a href="https://github.com/elecdeer/disact">サンプル</a>
+        </Subtext>
+      </TextDisplay>
     </Container>
   );
 });
@@ -159,13 +168,23 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** すぐに取得できるデータ */
 const MemberCount = async (props: { delayMs: number }): Promise<DisactNode> => {
   await sleep(props.delayMs);
-  return <TextDisplay>👥 メンバー: 42 人</TextDisplay>;
+  return (
+    <TextDisplay>
+      👥 メンバー: <b>42</b> 人
+    </TextDisplay>
+  );
 };
 
 /** 取得に時間がかかるデータ */
 const MessageStats = async (props: { delayMs: number }): Promise<DisactNode> => {
   await sleep(props.delayMs);
-  return <TextDisplay>💬 直近 24 時間の発言: 1,234 件</TextDisplay>;
+  return (
+    <TextDisplay>
+      💬 直近 24 時間の発言: <b>1,234</b> 件（
+      <Timestamp date={Date.now()} format="R" />
+      に集計）
+    </TextDisplay>
+  );
 };
 
 /** 失敗することがあるデータ。この例では、1 回目の取得は必ず失敗する */
@@ -182,7 +201,9 @@ export const ServerStatus = defineView("status", (props: { delayMs: number }) =>
   const [attempt, setAttempt] = useState(0);
   return (
     <Container accentColor={0x23a55a}>
-      <TextDisplay>{mdText`## サーバーの状態`}</TextDisplay>
+      <TextDisplay>
+        <h2>サーバーの状態</h2>
+      </TextDisplay>
       {/* 応答の期限までに取得できれば、fallback は表示せずに最初の応答に含める */}
       <Suspense fallback={<TextDisplay>👥 メンバー数を取得中…</TextDisplay>}>
         <MemberCount delayMs={props.delayMs} />
