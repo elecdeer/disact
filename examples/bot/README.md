@@ -42,7 +42,7 @@ pnpm exec wrangler secret put DISCORD_PUBLIC_KEY
 pnpm run deploy:worker
 ```
 
-custom_id に収まらない state は Durable Object（`DisactStateObject`）に保存し、最後の保存から 24 時間で削除します。
+`storage: "store"` を指定した view（`/profile`）の state は Durable Object（`DisactStateObject`）に保存し、最後の保存から 24 時間で削除します。それ以外の view は custom_id に埋め込みます。
 
 ## Node.js で動かす
 
@@ -50,7 +50,7 @@ custom_id に収まらない state は Durable Object（`DisactStateObject`）�
 DISCORD_PUBLIC_KEY=... PORT=3000 pnpm run dev:node
 ```
 
-state はメモリに保存するので、プロセスを再起動すると古いメッセージの操作は期限切れになります。
+`storage: "store"` の view の state はメモリに保存するので、プロセスを再起動すると、その view の古いメッセージの操作は期限切れになります。
 
 ## Discord から届くようにする
 

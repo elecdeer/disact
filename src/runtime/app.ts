@@ -55,7 +55,7 @@ const DEFAULT_MESSAGES: SystemMessages = {
 export interface DisactOptions {
   // 各 view の props の型は異なるため、props の型を問わない形で受け取る
   readonly views: readonly ViewDefinition<never>[];
-  /** custom_id に収まらない state の保存先。省略時は、収まらない場合にエラーになる */
+  /** storage: "store" の view の props と state の保存先 */
   readonly store?: StateStore;
   /** 開発時のチェックを有効にする */
   readonly dev?: boolean;
@@ -141,6 +141,11 @@ export const createDisact = (options: DisactOptions): Disact => {
     if (views.has(view.name)) {
       throw new TypeError(`view の名前が重複しています: ${view.name}`);
     }
+    if (view.storage === "store" && options.store === undefined) {
+      throw new TypeError(
+        `view「${view.name}」は storage: "store" なので、createDisact の store を指定してください`,
+      );
+    }
     views.set(view.name, view);
   }
   const messages = { ...DEFAULT_MESSAGES, ...options.messages };
@@ -178,23 +183,27 @@ export const createDisact = (options: DisactOptions): Disact => {
     snapshot: ViewSnapshot,
     persistence: Persistence,
   ): Promise<Persisted> => {
-    const inline = { kind: "inline", snapshot } as const;
-    const fitsInline =
-      encodeCustomId({
-        view: view.name,
-        version: view.version,
-        // handler の識別子は固定長なので、収まるかの判定には任意の値を使える
-        handler: shortId(""),
-        payload: inline,
-      }) !== undefined;
-    if (fitsInline) return { kind: "ok", payload: inline, persistence };
-
-    if (options.store === undefined) {
-      throw new DisactError(
-        "props と state が custom_id に収まりません。createDisact の store を指定してください",
-        [],
-      );
+    if (view.storage === "inline") {
+      const inline = { kind: "inline", snapshot } as const;
+      const fits =
+        encodeCustomId({
+          view: view.name,
+          version: view.version,
+          // handler の識別子は固定長なので、収まるかの判定には任意の値を使える
+          handler: shortId(""),
+          payload: inline,
+        }) !== undefined;
+      if (!fits) {
+        throw new DisactError(
+          `view「${view.name}」の props と state が custom_id に収まりません。props や state を小さくするか、defineView で storage: "store" を指定して store に保存してください`,
+          [],
+        );
+      }
+      return { kind: "ok", payload: inline, persistence };
     }
+
+    // storage: "store" の view は、createDisact の時点で store があることを確かめている
+    if (options.store === undefined) throw new DisactError("store が指定されていません", []);
     const instanceId = persistence.instanceId ?? randomId();
     const saved = await options.store.save(instanceId, snapshot, persistence.revision);
     if (!saved) return { kind: "conflict" };

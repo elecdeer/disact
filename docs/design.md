@@ -77,7 +77,9 @@ custom_id → instanceId / path / event を取り出す
 - 初期値と同じ state は保存しない（custom_id に収まる量を増やすため）。復元時に見つからない state は初期値を計算し直す
   - そのため、`useState` の初期値は props だけから決まる値にする必要がある。時刻や乱数、`useInteraction()` の情報（操作したユーザーなど）に依存させてはいけない
   - 開発時は初期化関数を 2 回呼び、結果が違えば警告する（interaction への依存は検出できない）
-- state をシリアライズして custom_id（100文字）に収まれば埋め込み、収まらなければ `StateStore` に置いて参照だけを入れる
+- props と state の保存先は view ごとに `defineView({ storage })` で明示する
+  - `"inline"`（既定）: custom_id に埋め込む。収まらなければエラーにする（暗黙的に store へ移すと、外部ストレージへの依存が定義から読み取れず、データ量しだいで動作が変わるため）
+  - `"store"`: `StateStore` に保存し、custom_id には参照だけを入れる。`createDisact` に store が無ければ登録時にエラーにする
 - custom_id の形式は `d2:<view>:<version>:<handler>:<i|r>:<data>`
   - Discord は custom_id の 100 文字の上限をコードポイントで数え、日本語や絵文字もそのまま往復する（実機で確認済み）。そのため 1 文字に多くの情報を詰める
   - 埋め込む snapshot は CBOR（cborg）にして、base32768（CJK 統合漢字・拡張 A・ハングル音節の範囲を使い、1 文字に 15 ビット）で文字列にする。base64 の JSON と比べて約 3 分の 1 の長さになる

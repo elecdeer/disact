@@ -116,6 +116,7 @@ export {
   type ViewAccess,
   type ViewDefinition,
   type ViewOptions,
+  type ViewStorage,
 } from "./runtime/view.ts";
 export type { ViewSnapshot } from "./runtime/custom-id.ts";
 export type { DispatchOptions } from "./runtime/app.ts";

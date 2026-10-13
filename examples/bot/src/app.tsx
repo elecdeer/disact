@@ -116,8 +116,8 @@ const EditProfile = defineModal<{ current: string }, { nickname: string; bio: st
   ),
 );
 
-/** modal で入力した内容を表示する */
-export const Profile = defineView("profile", () => {
+/** modal で入力した内容を表示する。自己紹介は長くなりうるので store に保存する */
+export const Profile = defineView({ name: "profile", storage: "store" }, () => {
   const { user } = useInteraction();
   // 初期値と同じ state は保存されず、復元時に初期値を計算し直す。
   // 初期値を操作したユーザーに依存させると復元時に変わってしまうので、未編集は null にして表示時に補う

@@ -21,13 +21,23 @@ export interface ViewOptions {
   readonly version?: string;
   /** 省略時は "invoker" */
   readonly access?: ViewAccess;
+  /**
+   * props と state の保存先。省略時は "inline"
+   * - "inline": custom_id に埋め込む。外部のストレージは要らないが、収まらなければエラーになる
+   * - "store": createDisact の store（Durable Object など）に保存し、custom_id には参照だけを入れる
+   */
+  readonly storage?: ViewStorage;
 }
+
+/** view の props と state の保存先 */
+export type ViewStorage = "inline" | "store";
 
 /** interaction をまたいで描画し直せるメッセージの単位 */
 export interface ViewDefinition<P extends object> {
   readonly name: string;
   readonly version: string;
   readonly access: ViewAccess;
+  readonly storage: ViewStorage;
   readonly component: FunctionComponent<P>;
 }
 
@@ -49,7 +59,8 @@ export const defineView = <P extends object>(
     name,
     version = "0",
     access = "invoker",
+    storage = "inline",
   } = typeof options === "string" ? { name: options } : options;
   assertViewIdentity(name, version);
-  return { name, version, access, component };
+  return { name, version, access, storage, component };
 };

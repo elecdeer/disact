@@ -80,52 +80,53 @@ describe("createDisact", () => {
       });
     });
 
-    test("state が custom_id に収まらなければ store に保存して引き継ぐ", async () => {
-      const Notes = defineView("notes", () => {
+    test("storage: store の view は、state が小さくても store に保存して引き継ぐ", async () => {
+      const Notes = defineView({ name: "notes", storage: "store" }, () => {
         const [notes, setNotes] = useState<string[]>([]);
         return (
           <>
             <TextDisplay>{notes.length === 0 ? "なし" : notes.join(",")}</TextDisplay>
             <ActionRow>
-              <Button
-                onClick={() => setNotes((n) => [...n, `メモ${n.length + 1}-${"x".repeat(150)}`])}
-              >
-                追加
-              </Button>
+              <Button onClick={() => setNotes((n) => [...n, `メモ${n.length + 1}`])}>追加</Button>
             </ActionRow>
           </>
         );
       });
-      const app = createDisact({ views: [Notes], store: createMemoryStateStore() });
+      const store = createMemoryStateStore();
+      const app = createDisact({ views: [Notes], store });
       const session = await createTestSession(app, Notes, {});
 
       await session.click("追加");
       await session.click("追加");
+      const payload = decodeCustomId(firstCustomId(session.message))?.payload;
 
       expect({
-        kind: decodeCustomId(firstCustomId(session.message))?.payload.kind,
+        kind: payload?.kind,
+        stored:
+          payload?.kind === "ref" ? (await store.load(payload.instanceId))?.snapshot : undefined,
         texts: session.texts(),
       }).toStrictEqual({
         kind: "ref",
-        texts: [`メモ1-${"x".repeat(150)},メモ2-${"x".repeat(150)}`],
+        stored: { props: {}, state: { "0/0": { "0": ["メモ1", "メモ2"] } } },
+        texts: ["メモ1,メモ2"],
       });
     });
 
-    test("store が無く state が custom_id に収まらなければエラーにする", async () => {
+    test("inline の view で props と state が custom_id に収まらなければ、store があってもエラーにする", async () => {
       const Big = defineView("big", (props: { text: string }) => (
         <ActionRow>
           <Button>{props.text.slice(0, 10)}</Button>
         </ActionRow>
       ));
-      const app = createDisact({ views: [Big] });
+      const app = createDisact({ views: [Big], store: createMemoryStateStore() });
 
       await expect(app.renderMessage(Big, { text: "x".repeat(300) })).rejects.toThrowError(
-        "props と state が custom_id に収まりません。createDisact の store を指定してください",
+        'view「big」の props と state が custom_id に収まりません。props や state を小さくするか、defineView で storage: "store" を指定して store に保存してください',
       );
     });
 
     test("同時に来た操作のうち、後から保存しようとしたものは競合として扱う", async () => {
-      const Wide = defineView("wide", (props: { padding: string }) => {
+      const Wide = defineView({ name: "wide", storage: "store" }, (props: { padding: string }) => {
         const [count, setCount] = useState(0);
         return (
           <ActionRow>
@@ -136,7 +137,7 @@ describe("createDisact", () => {
         );
       });
       const app = createDisact({ views: [Wide], store: createMemoryStateStore() });
-      const message = await app.renderMessage(Wide, { padding: "x".repeat(300) });
+      const message = await app.renderMessage(Wide, { padding: "x" });
       const interaction = createComponentInteraction({
         customId: firstCustomId(message),
         componentType: 2,
@@ -342,7 +343,7 @@ describe("createDisact", () => {
     });
 
     test("store に state が無ければ期限切れとして扱う", async () => {
-      const Wide = defineView("wide", (props: { padding: string }) => (
+      const Wide = defineView({ name: "wide", storage: "store" }, (props: { padding: string }) => (
         <ActionRow>
           <Button>{props.padding.length}</Button>
         </ActionRow>
@@ -350,7 +351,7 @@ describe("createDisact", () => {
       const message = await createDisact({
         views: [Wide],
         store: createMemoryStateStore(),
-      }).renderMessage(Wide, { padding: "x".repeat(300) });
+      }).renderMessage(Wide, { padding: "x" });
 
       const response = await createDisact({
         views: [Wide],
@@ -429,6 +430,16 @@ describe("createDisact", () => {
     test("view の名前が重複していたらエラーにする", () => {
       expect(() => createDisact({ views: [Counter, Counter] })).toThrowError(
         "view の名前が重複しています: counter",
+      );
+    });
+
+    test("storage: store の view があるのに store が無ければエラーにする", () => {
+      const Stored = defineView({ name: "stored", storage: "store" }, () => (
+        <TextDisplay>x</TextDisplay>
+      ));
+
+      expect(() => createDisact({ views: [Stored] })).toThrowError(
+        'view「stored」は storage: "store" なので、createDisact の store を指定してください',
       );
     });
 
