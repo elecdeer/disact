@@ -122,6 +122,15 @@ custom_id → instanceId / path / event を取り出す
 - open と同時に変えた state は保存するが、modal で応答するのでメッセージの表示は submit まで変わらない
 - `reject(msg)` は理由を ephemeral で返し、state は変えない
 
+## テスト用ライブラリ（`disact/testing`）
+
+- `renderView(View, props, options)` で view を描画し、react-testing-library のように表示内容で部品を探して操作・検証できる
+  - `screen`: `getByText` / `queryByText` / `findByText`、`getButton` / `findButton`、`getSelect`、`texts()`、`ephemerals()`、`modal`、`debug()`
+  - `user`: `click` / `select` / `submitModal` / `closeModal`。応答が返った時点で戻り、その後の更新は `findBy...` か `settle()` で待つ
+  - 見つからなければ、`debug()` の出力（メッセージの構造）を含めた例外にする
+- Discord REST のモック（`createMockRest`）を内蔵し、webhook での編集（Suspense・flush・defer の後の更新）や本人にだけ見えるメッセージも、実際と同じ流れで画面に反映する。シミュレータでも使い回す
+- 低レベルの `createTestSession` と、interaction を組み立てる関数も引き続き提供する
+
 ## 後回しにしたもの
 
 - リクエスト単位の `cache()`
@@ -129,7 +138,6 @@ custom_id → instanceId / path / event を取り出す
 - 計装（ログ・トレース）の仕組み
 - スラッシュコマンドの定義と登録、i18n
 - Discord のシミュレータ: Discord API のモックサーバーとして動き、ブラウザ上でメッセージや modal の UI を模擬して操作できるもの
-- react-testing-library のように、表示内容（ラベルやテキスト）でコンポーネントを探して操作・検証できるテスト用ライブラリ（現状の `disact/testing` の createTestSession を発展させる）
 - modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
 
 ## コーディング規約

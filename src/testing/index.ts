@@ -42,6 +42,8 @@ export interface ComponentInteractionInit {
   readonly invoker?: APIUser;
   readonly guildId?: string;
   readonly locale?: Locale;
+  /** interaction token。webhook での編集を区別したいときに指定する。省略時は "test-token" */
+  readonly token?: string;
 }
 
 const CHANNEL = { id: "200000000000000001", type: 0 } as const;
@@ -87,10 +89,10 @@ const createTestMessage = (
 /**
  * interaction に共通のフィールドを組み立てる。
  */
-const interactionCommon = (locale: Locale | undefined) => ({
+const interactionCommon = (locale: Locale | undefined, token: string | undefined) => ({
   id: "600000000000000001",
   application_id: "400000000000000001",
-  token: "test-token",
+  token: token ?? "test-token",
   version: 1 as const,
   app_permissions: "0",
   locale: locale ?? Locale.Japanese,
@@ -118,7 +120,7 @@ export const createComponentInteraction = (
           resolved: init.resolved ?? {},
         };
   const common = {
-    ...interactionCommon(init.locale),
+    ...interactionCommon(init.locale, init.token),
     type: 3,
     message: createTestMessage(init.message, init.invoker),
   } satisfies Partial<APIMessageComponentInteraction>;
@@ -147,6 +149,8 @@ export interface ModalSubmitInteractionInit {
   readonly invoker?: APIUser;
   readonly guildId?: string;
   readonly locale?: Locale;
+  /** interaction token。webhook での編集を区別したいときに指定する。省略時は "test-token" */
+  readonly token?: string;
 }
 
 /**
@@ -216,7 +220,7 @@ export const createModalSubmitInteraction = (
     resolved: init.resolved,
   };
   const common = {
-    ...interactionCommon(init.locale),
+    ...interactionCommon(init.locale, init.token),
     type: 5,
     data,
     message: createTestMessage(init.message, init.invoker),
@@ -405,3 +409,23 @@ const isComponent = (value: unknown): value is AnyComponent => {
     typeof value === "object" && value !== null && "type" in value && typeof value.type === "number"
   );
 };
+
+export { createMockRest, type MockRest, type MockWebhookHandlers } from "./mock-rest.ts";
+export {
+  type ButtonInfo,
+  collectContents,
+  formatMessage,
+  formatModal,
+  type MessageContents,
+  type SelectInfo,
+  type SelectOptionInfo,
+  type TextMatcher,
+} from "./queries.ts";
+export {
+  type FindOptions,
+  renderView,
+  type RenderViewOptions,
+  type RenderViewResult,
+  type Screen,
+  type UserEvents,
+} from "./render-view.ts";
