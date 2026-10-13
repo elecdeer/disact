@@ -45,6 +45,11 @@ export interface SimMessage {
   /** 本人にだけ見えるメッセージなら、そのユーザーの ID */
   readonly ephemeralTo: string | undefined;
   /**
+   * 本人にだけ見えるメッセージを、本人が閉じたか。
+   * Discord と同じく表示から消すだけで、Bot からの編集は引き続き成功する
+   */
+  readonly dismissed: boolean;
+  /**
    * ユーザー ID ごとの、Bot が応答しなかった理由（署名の検証の失敗など）。
    * Discord と同じく、操作したユーザーにだけ見せ、次の操作が成功したら消す
    */

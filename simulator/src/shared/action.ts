@@ -43,6 +43,7 @@ export const simActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("modal-close"), userId: z.string() }),
   z.object({ kind: z.literal("reset") }),
   z.object({ kind: z.literal("clear-logs") }),
+  z.object({ kind: z.literal("dismiss"), userId: z.string(), messageId: z.string() }),
   z.object({ kind: z.literal("set-latency"), latency: simLatencySchema }),
 ]);
 

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vite-plus/test";
 import type { SimState } from "../src/shared/types.ts";
-import { formatTimestamp, Markdown } from "./markdown.tsx";
+import { formatTimestamp, Markdown, refreshInterval } from "./markdown.tsx";
 
 const STATE: SimState = {
   botUrl: "",
@@ -77,5 +77,17 @@ describe("formatTimestamp", () => {
       formatTimestamp(now / 1000 - 3 * 60 * 60, "R", now),
       formatTimestamp(now / 1000 + 2 * 24 * 60 * 60, "R", now),
     ]).toStrictEqual(["3 時間前", "明後日"]);
+  });
+});
+
+describe("refreshInterval", () => {
+  test("1 分以内なら 1 秒ごと、それより離れていれば 30 秒ごとに更新する", () => {
+    const now = 1_700_000_000_000;
+
+    expect([
+      refreshInterval(now / 1000 + 30, now),
+      refreshInterval(now / 1000 - 59, now),
+      refreshInterval(now / 1000 - 3600, now),
+    ]).toStrictEqual([1000, 1000, 30_000]);
   });
 });

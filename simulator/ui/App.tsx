@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { SimMessage, SimState } from "../src/shared/types.ts";
+import { CommandBar } from "./CommandBar.tsx";
 import { buttonClass, ComponentView } from "./components.tsx";
 import { CustomIdInspector, InspectProvider } from "./inspector.tsx";
 import { LatencySettings } from "./LatencySettings.tsx";
@@ -182,7 +183,16 @@ const MessageView = (props: {
             </div>
           )}
           {message.ephemeralTo === undefined ? null : (
-            <div className="mt-1 text-xs text-muted">👁 これはあなただけに表示されています</div>
+            <div className="mt-1 text-xs text-muted">
+              👁 これはあなただけに表示されています ・{" "}
+              <button
+                type="button"
+                className="cursor-pointer text-[#00a8fc] hover:underline"
+                onClick={() => post({ kind: "dismiss", userId, messageId: message.id })}
+              >
+                メッセージを閉じる
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -210,52 +220,6 @@ const PendingCommand = (props: { label: string; userName: string }): ReactNode =
     </div>
   </div>
 );
-
-/**
- * スラッシュコマンドの入力欄。
- */
-const CommandBar = (props: { state: SimState; onRun: (name: string) => void }): ReactNode => {
-  const [input, setInput] = useState("");
-  const matches = props.state.commands.filter((command) =>
-    `/${command.name}`.startsWith(input.trim() === "" ? "/" : input.trim()),
-  );
-  const run = (name: string) => {
-    props.onRun(name);
-    setInput("");
-  };
-  return (
-    <div className="relative px-4 pb-6">
-      {input.startsWith("/") && matches.length > 0 ? (
-        <div className="absolute right-4 bottom-full left-4 flex flex-col rounded-lg bg-surface-dark p-2 shadow-xl">
-          {matches.map((command) => (
-            <button
-              key={command.id}
-              type="button"
-              className="cursor-pointer rounded px-2 py-2 text-left text-sm text-muted hover:bg-secondary"
-              onClick={() => run(command.name)}
-            >
-              <span className="font-semibold text-fg">/{command.name}</span> {command.description}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <input
-        className="w-full rounded-lg bg-input p-3 text-fg outline-none placeholder:text-muted"
-        value={input}
-        placeholder={
-          props.state.commands.length === 0
-            ? "コマンドが登録されていません（Bot の登録スクリプトを実行してください）"
-            : "/ でコマンドを入力"
-        }
-        onChange={(event) => setInput(event.target.value)}
-        onKeyDown={(event) => {
-          const [first] = matches;
-          if (event.key === "Enter" && first !== undefined) run(first.name);
-        }}
-      />
-    </div>
-  );
-};
 
 /** 右側のパネルで開いている区画 */
 interface PanelSections {
@@ -436,6 +400,7 @@ export const App = (): ReactNode => {
       (state?.messages ?? []).filter(
         (message) =>
           message.channelId === channelId &&
+          !message.dismissed &&
           (message.ephemeralTo === undefined || message.ephemeralTo === userId),
       ),
     [state, channelId, userId],

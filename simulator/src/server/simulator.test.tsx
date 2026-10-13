@@ -676,3 +676,44 @@ describe("応答を待っている間", () => {
     });
   });
 });
+
+describe("本人にだけ見えるメッセージを閉じる", () => {
+  test("本人だけが閉じられ、誰にでも見えるメッセージは閉じられない", async () => {
+    const { simulator } = setup({ counter: Counter });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+    const [created] = simulator.getState().messages;
+    // ほかの人が押すと、その人にだけ見えるエラーが届く
+    await simulator.handleAction({
+      kind: "component",
+      userId: OTHER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "\\+1"),
+      componentType: 2,
+    });
+    const [, ephemeral] = simulator.getState().messages;
+
+    await simulator.handleAction({
+      kind: "dismiss",
+      userId: TESTER,
+      messageId: ephemeral?.id ?? "",
+    });
+    const byOther = simulator.getState().messages[1]?.dismissed;
+    await simulator.handleAction({
+      kind: "dismiss",
+      userId: OTHER,
+      messageId: ephemeral?.id ?? "",
+    });
+    await simulator.handleAction({ kind: "dismiss", userId: TESTER, messageId: created?.id ?? "" });
+
+    expect({
+      byOther,
+      byOwner: simulator.getState().messages[1]?.dismissed,
+      publicMessage: simulator.getState().messages[0]?.dismissed,
+    }).toStrictEqual({ byOther: false, byOwner: true, publicMessage: false });
+  });
+});

@@ -40,7 +40,7 @@ Discord API のモックとして動き、disact で作った Bot をブラウ�
      DISCORD_API_BASE_URL=http://localhost:4567/api/v10 pnpm run register
    ```
 
-4. http://localhost:4567 を開き、入力欄に `/` を入れてコマンドを実行する
+4. http://localhost:4567 を開き、入力欄に `/` を入れてコマンドを実行する（↑↓ で候補を選び、Tab で補完、Enter で実行します）
 
 ## 対応している Discord API
 

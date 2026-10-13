@@ -419,6 +419,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       ephemeralTo: (flags & FLAG_EPHEMERAL) !== 0 ? context.userId : undefined,
       failures: {},
       editedAt: undefined,
+      dismissed: false,
       interaction:
         context.kind === "command" && context.commandName !== undefined
           ? { userId: context.userId, commandName: context.commandName }
@@ -679,6 +680,15 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       case "set-latency":
         latency = action.latency;
         options.onLatencyChange?.(latency);
+        notify();
+        return;
+      case "dismiss":
+        // 閉じられるのは、本人にだけ見えるメッセージを、その本人が閉じるときだけ
+        messages = messages.map((message) =>
+          message.id === action.messageId && message.ephemeralTo === action.userId
+            ? { ...message, dismissed: true }
+            : message,
+        );
         notify();
         return;
       case "clear-logs":

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import type { SimState } from "../src/shared/types.ts";
 import { type MarkdownNode, parseDiscordMarkdown, toNodes } from "./discord-markdown.ts";
 
@@ -44,6 +44,33 @@ export const formatTimestamp = (seconds: number, format: string, now = Date.now(
 };
 
 const MENTION = "rounded-sm bg-mention px-0.5 font-medium text-[#c9cdfb]";
+
+/**
+ * 相対時刻を更新する間隔。1 分以内は秒単位で変わるので 1 秒ごと、それ以外は 30 秒ごとにする。
+ */
+export const refreshInterval = (seconds: number, now: number): number =>
+  Math.abs(seconds - now / 1000) < 60 ? 1000 : 30_000;
+
+/**
+ * `<t:秒:形式>` のタイムスタンプ。相対時刻（R）は、時間の経過に合わせて表示を更新する。
+ */
+const Timestamp = (props: { seconds: number; format: string }): ReactNode => {
+  const [now, setNow] = useState(() => Date.now());
+  const relative = props.format === "R";
+  useEffect(() => {
+    if (!relative) return;
+    const timer = setTimeout(() => setNow(Date.now()), refreshInterval(props.seconds, now));
+    return () => clearTimeout(timer);
+  }, [relative, props.seconds, now]);
+  return (
+    <span
+      className="rounded-sm bg-surface-darker/60 px-0.5"
+      title={new Date(props.seconds * 1000).toLocaleString("ja-JP")}
+    >
+      {formatTimestamp(props.seconds, props.format, now)}
+    </span>
+  );
+};
 
 /**
  * スポイラー。押すと中身を表示する。
@@ -162,14 +189,7 @@ const renderNode = (node: MarkdownNode, state: SimState): ReactNode => {
       );
     case "timestamp": {
       const seconds = typeof node.seconds === "number" ? node.seconds : 0;
-      return (
-        <span
-          className="rounded-sm bg-surface-darker/60 px-0.5"
-          title={new Date(seconds * 1000).toLocaleString("ja-JP")}
-        >
-          {formatTimestamp(seconds, str(node.format))}
-        </span>
-      );
+      return <Timestamp seconds={seconds} format={str(node.format)} />;
     }
     default:
       // 対応していない書式は、元の文字のまま出す
