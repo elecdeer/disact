@@ -62,7 +62,7 @@ describe("useModal", () => {
 
     expect({
       openedType: opened.response?.type,
-      modal: { ...modal, custom_id: modal?.custom_id.startsWith("d2:item:0:") },
+      modal: { ...modal, custom_id: modal?.custom_id.startsWith("d3i:item:0") },
       submittedType: submitted.response?.type,
       texts: session.texts(),
       modalAfterSubmit: session.modal,

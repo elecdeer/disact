@@ -88,8 +88,10 @@ custom_id → instanceId / path / event を取り出す
 - props と state の保存先は view ごとに `defineView({ storage })` で明示する
   - `"inline"`（既定）: custom_id に埋め込む。収まらなければエラーにする（暗黙的に store へ移すと、外部ストレージへの依存が定義から読み取れず、データ量しだいで動作が変わるため）
   - `"store"`: `StateStore` に保存し、custom_id には参照だけを入れる。`createDisact` に store が無ければ登録時にエラーにする
-- custom_id の形式は `d2:<view>:<version>:<handler>:<i|r>:<data>`
+- custom_id の形式は `d3<i|r>:<view>:<version><handler><data>`
+  - 形式のバージョンと種類（i: 埋め込み、r: store の参照）を先頭にまとめる。handler は base32768 の 2 文字（漢字かハングル）で version に使える英数字と区別できるので、前後に区切りを入れない
   - Discord は custom_id の 100 文字の上限をコードポイントで数え、日本語や絵文字もそのまま往復する（実機で確認済み）。そのため 1 文字に多くの情報を詰める
+  - 埋め込む snapshot は `[props, 位置, 番号, 値, 番号, 値, 位置, …]` の平らな配列にする。state のキー（"0/1" のような位置と "0" のようなフックの番号）を文字列のまま入れると長いため。位置は "/" で区切った配列にし、整数の形の段だけ整数にする（key を含む段は文字列のまま残すので、元のキーに正確に戻せる）
   - 埋め込む snapshot は CBOR（cborg）にして、base32768（CJK 統合漢字・拡張 A・ハングル音節の範囲を使い、1 文字に 15 ビット）で文字列にする。base64 の JSON と比べて約 3 分の 1 の長さになる
   - 使う文字は Unicode の正規化（NFC）で変わらない範囲に限る
   - handler の識別子は、位置とイベント名の FNV-1a ハッシュを base32768 の 2 文字（30 ビット）にしたもの
