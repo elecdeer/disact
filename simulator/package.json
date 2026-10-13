@@ -1,0 +1,26 @@
+{
+  "name": "disact-simulator",
+  "private": true,
+  "description": "Discord API のモックとして動き、ブラウザで disact の Bot を操作できるシミュレータ",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/server/main.ts",
+    "build": "vp build",
+    "start": "NODE_ENV=production tsx src/server/main.ts"
+  },
+  "dependencies": {
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "disact": "workspace:*",
+    "discord-api-types": "^0.38.56",
+    "tsx": "^4.23.15",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

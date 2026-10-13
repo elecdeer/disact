@@ -151,14 +151,19 @@ export const Profile = defineView({ name: "profile", storage: "store" }, () => {
 export const createBot = (options: {
   readonly publicKey: string;
   readonly store: StateStore;
+  /** Discord API の URL。シミュレータを使うときに差し替える */
+  readonly apiBaseUrl?: string;
 }): InteractionHandler => {
+  const rest = options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl };
   const app = createDisact({
     views: [Counter, PrefecturePicker, Profile],
     store: options.store,
+    rest,
     onError: (error) => console.error(error),
   });
   return createInteractionHandler(app, {
     publicKey: options.publicKey,
+    rest,
     onError: (error) => console.error(error),
     commands: {
       counter: (_, { reply }) => reply(Counter, { label: "カウンター" }),

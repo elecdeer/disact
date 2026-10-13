@@ -53,6 +53,13 @@ export default defineConfig({
           include: ["src/cloudflare/**/*.test.ts"],
         },
       },
+      {
+        extends: true,
+        test: {
+          name: "simulator",
+          include: ["simulator/src/**/*.test.{ts,tsx}"],
+        },
+      },
     ],
   },
   lint: {

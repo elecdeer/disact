@@ -131,13 +131,20 @@ custom_id → instanceId / path / event を取り出す
 - Discord REST のモック（`createMockRest`）を内蔵し、webhook での編集（Suspense・flush・defer の後の更新）や本人にだけ見えるメッセージも、実際と同じ流れで画面に反映する。シミュレータでも使い回す
 - 低レベルの `createTestSession` と、interaction を組み立てる関数も引き続き提供する
 
+## シミュレータ（`simulator/`）
+
+- Discord API のモックとして動く Node.js のサーバーと、React + Vite の UI からなる（詳しくは simulator/README.md）
+- Bot とは HTTP で接続する。シミュレータが署名した interaction を Bot の Interactions Endpoint に送り、Bot は本番と同じコードのまま、公開鍵と `rest.baseUrl` だけを差し替える。Workers や Durable Object を含めて本番と同じ経路で動く
+- Bot が使う Discord API（コマンドの登録、webhook での編集・削除・追加のメッセージ、callback）を本物と同じパスで受ける
+- 状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は SSE で UI に送る。操作するユーザーを切り替えられる
+- 開発時は Vite をミドルウェアとして同じプロセスで動かし、本番はビルドした UI を配信する
+
 ## 後回しにしたもの
 
 - リクエスト単位の `cache()`
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み
 - スラッシュコマンドの定義と登録、i18n
-- Discord のシミュレータ: Discord API のモックサーバーとして動き、ブラウザ上でメッセージや modal の UI を模擬して操作できるもの
 - modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
 
 ## コーディング規約

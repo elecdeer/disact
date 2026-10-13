@@ -1,0 +1,216 @@
+import { type ReactNode, useState } from "react";
+import type { SimModal, SimModalValue, SimState } from "../src/shared/types.ts";
+import { Markdown } from "./components.tsx";
+
+type Json = Record<string, unknown>;
+
+const isJson = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+/** 選択肢の JSON（StringSelect・RadioGroup・CheckboxGroup） */
+const optionsOf = (component: Json) =>
+  list(component.options)
+    .filter(isJson)
+    .map((option) => ({
+      value: str(option.value) ?? "",
+      label: str(option.label) ?? "",
+      description: str(option.description),
+      selected: option.default === true,
+    }));
+
+/**
+ * 入力欄の初期値を、modal の JSON から作る。
+ */
+const initialValue = (component: Json): SimModalValue => {
+  switch (component.type) {
+    case 4:
+      return str(component.value) ?? "";
+    case 21:
+      return optionsOf(component).find((option) => option.selected)?.value;
+    case 23:
+      return component.default === true;
+    case 3:
+    case 22:
+      return optionsOf(component)
+        .filter((option) => option.selected)
+        .map((option) => option.value);
+    default:
+      return list(component.default_values)
+        .filter(isJson)
+        .map((value) => str(value.id) ?? "");
+  }
+};
+
+/**
+ * Label で包まれた入力欄を描画する。
+ */
+const Field = (props: {
+  component: Json;
+  value: SimModalValue;
+  onChange: (value: SimModalValue) => void;
+  state: SimState;
+}): ReactNode => {
+  const { component, value, onChange, state } = props;
+  const values = Array.isArray(value) ? value : [];
+  const toggle = (item: string, checked: boolean, max: number) =>
+    onChange(
+      checked ? [...values, item].slice(-max) : values.filter((current) => current !== item),
+    );
+  const max = typeof component.max_values === "number" ? component.max_values : 1;
+
+  switch (component.type) {
+    case 4:
+      return component.style === 2 ? (
+        <textarea
+          value={typeof value === "string" ? value : ""}
+          placeholder={str(component.placeholder)}
+          maxLength={typeof component.max_length === "number" ? component.max_length : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          value={typeof value === "string" ? value : ""}
+          placeholder={str(component.placeholder)}
+          maxLength={typeof component.max_length === "number" ? component.max_length : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      );
+    case 21:
+      return (
+        <div className="choices">
+          {optionsOf(component).map((option) => (
+            <label key={option.value}>
+              <input
+                type="radio"
+                checked={value === option.value}
+                onChange={() => onChange(option.value)}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      );
+    case 23:
+      return (
+        <label className="choices">
+          <input
+            type="checkbox"
+            checked={value === true}
+            onChange={(event) => onChange(event.target.checked)}
+          />
+          はい
+        </label>
+      );
+    case 19:
+      return (
+        <div className="note">
+          ファイルのアップロードはシミュレータでは未対応です（空で送信します）
+        </div>
+      );
+    default: {
+      const options =
+        component.type === 3 || component.type === 22
+          ? optionsOf(component)
+          : [
+              ...(component.type === 5 || component.type === 7
+                ? state.users.map((user) => ({ value: user.id, label: `@${user.globalName}` }))
+                : []),
+              ...(component.type === 6 || component.type === 7
+                ? state.roles.map((role) => ({ value: role.id, label: `@${role.name}` }))
+                : []),
+              ...(component.type === 8
+                ? state.channels.map((channel) => ({
+                    value: channel.id,
+                    label: `#${channel.name}`,
+                  }))
+                : []),
+            ];
+      const limit = component.type === 22 ? Math.max(max, options.length) : max;
+      return (
+        <div className="choices">
+          {options.map((option) => (
+            <label key={option.value}>
+              <input
+                type="checkbox"
+                checked={values.includes(option.value)}
+                onChange={(event) => toggle(option.value, event.target.checked, limit)}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      );
+    }
+  }
+};
+
+/**
+ * modal のダイアログ。送信すると値を Bot に送る。
+ */
+export const ModalDialog = (props: {
+  modal: SimModal;
+  state: SimState;
+  onSubmit: (values: Readonly<Record<string, SimModalValue>>) => void;
+  onClose: () => void;
+}): ReactNode => {
+  const fields = props.modal.components
+    .filter(isJson)
+    .flatMap((row) =>
+      row.type === 18 && isJson(row.component) ? [{ label: row, component: row.component }] : [],
+    );
+  const [values, setValues] = useState<Record<string, SimModalValue>>(() =>
+    Object.fromEntries(
+      fields.map(({ component }) => [str(component.custom_id) ?? "", initialValue(component)]),
+    ),
+  );
+
+  return (
+    <div className="modal-backdrop">
+      <form
+        className="modal"
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onSubmit(values);
+        }}
+      >
+        <h2>{props.modal.title}</h2>
+        {props.modal.components.filter(isJson).map((row, index) => {
+          if (row.type === 10) {
+            return <Markdown key={index} source={str(row.content) ?? ""} state={props.state} />;
+          }
+          if (row.type !== 18 || !isJson(row.component)) return null;
+          const component = row.component;
+          const customId = str(component.custom_id) ?? "";
+          const required = component.required !== false && component.type !== 23;
+          return (
+            <div key={customId} className="field">
+              <div className="label">
+                {str(row.label)}
+                {required ? <span className="required"> *</span> : null}
+              </div>
+              {str(row.description) === undefined ? null : (
+                <div className="description">{str(row.description)}</div>
+              )}
+              <Field
+                component={component}
+                value={values[customId]}
+                state={props.state}
+                onChange={(value) => setValues((current) => ({ ...current, [customId]: value }))}
+              />
+            </div>
+          );
+        })}
+        <div className="modal-actions">
+          <button type="button" className="button secondary" onClick={props.onClose}>
+            キャンセル
+          </button>
+          <button type="submit" className="button primary">
+            送信
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

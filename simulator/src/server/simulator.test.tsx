@@ -1,0 +1,268 @@
+/** @jsxImportSource disact */
+import { generateKeyPairSync } from "node:crypto";
+import {
+  ActionRow,
+  Button,
+  type CommandContext,
+  createBackgroundTasks,
+  createDisact,
+  createInteractionHandler,
+  defineModal,
+  defineView,
+  type DisactNode,
+  Modal,
+  Suspense,
+  TextDisplay,
+  useModal,
+  useState,
+  type ViewDefinition,
+} from "disact";
+import { describe, expect, test } from "vite-plus/test";
+import type { SimMessage } from "../shared/types.ts";
+import { createSimulator, type Simulator } from "./simulator.ts";
+
+const TESTER = "100000000000000001";
+const OTHER = "100000000000000002";
+const CHANNEL = "600000000000000001";
+
+/**
+ * fetch に渡された URL を文字列にする。
+ */
+const urlOf = (input: string | URL | Request): string =>
+  typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+/**
+ * 実物の disact の Bot とシミュレータを、ネットワークを通さずにつなぐ。
+ * commands はコマンド名と、返信する view の対応。
+ */
+const setup = (commands: Readonly<Record<string, ViewDefinition<object>>>) => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const publicKeyHex = Buffer.from(
+    publicKey.export({ format: "jwk" }).x ?? "",
+    "base64url",
+  ).toString("hex");
+  const tasks = createBackgroundTasks();
+  const holder: { simulator?: Simulator } = {};
+
+  // Bot からの Discord API の呼び出しを、シミュレータの handleDiscordApi に渡す
+  const apiFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const result = holder.simulator?.handleDiscordApi(
+      init?.method ?? "GET",
+      new URL(urlOf(input)).pathname.replace(/^\/api\/v10/, ""),
+      body,
+    );
+    if (result === undefined) return new Response("Not Found", { status: 404 });
+    return new Response(result.body === undefined ? null : JSON.stringify(result.body), {
+      status: result.status,
+    });
+  };
+  const rest = { baseUrl: "http://simulator/api/v10", fetch: apiFetch, sleep: async () => {} };
+  const app = createDisact({ views: Object.values(commands), rest });
+  const handler = createInteractionHandler(app, {
+    publicKey: publicKeyHex,
+    rest,
+    commands: Object.fromEntries(
+      Object.entries(commands).map(([name, view]) => [
+        name,
+        (_: unknown, context: CommandContext) => context.reply(view, {}),
+      ]),
+    ),
+  });
+  const simulator = createSimulator({
+    botUrl: "http://bot/interactions",
+    privateKey,
+    publicKeyHex,
+    fetch: async (input, init) =>
+      handler(new Request(urlOf(input), init), { waitUntil: tasks.waitUntil }),
+  });
+  holder.simulator = simulator;
+  simulator.handleDiscordApi(
+    "PUT",
+    "/applications/900000000000000001/commands",
+    Object.keys(commands).map((name) => ({ name, description: name })),
+  );
+  return { simulator, tasks };
+};
+
+/**
+ * メッセージ内の TextDisplay の本文を取り出す。
+ */
+const textsOf = (message: SimMessage | undefined): string[] =>
+  [...JSON.stringify(message?.components ?? []).matchAll(/"type":10,"content":"([^"]*)"/g)].map(
+    (match) => match[1] ?? "",
+  );
+
+/**
+ * メッセージから、ラベルが一致するボタンの custom_id を取り出す。
+ */
+const buttonOf = (message: SimMessage | undefined, label: string): string =>
+  new RegExp(`"label":"${label}"[^}]*"custom_id":"([^"]+)"`).exec(
+    JSON.stringify(message?.components),
+  )?.[1] ?? "";
+
+const Counter = defineView("counter", () => {
+  const [count, setCount] = useState(0);
+  return (
+    <>
+      <TextDisplay>回数: {count}</TextDisplay>
+      <ActionRow>
+        <Button onClick={() => setCount((c) => c + 1)}>+1</Button>
+      </ActionRow>
+    </>
+  );
+});
+
+describe("シミュレータと disact の Bot", () => {
+  test("コマンドを実行するとメッセージが届き、ボタンでメッセージが更新される", async () => {
+    const { simulator } = setup({ counter: Counter });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+    const [created] = simulator.getState().messages;
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "\\+1"),
+      componentType: 2,
+    });
+    const [updated] = simulator.getState().messages;
+
+    expect({
+      created: textsOf(created),
+      interaction: created?.interaction,
+      updated: textsOf(updated),
+      count: simulator.getState().messages.length,
+    }).toStrictEqual({
+      created: ["回数: 0"],
+      interaction: { userId: TESTER, commandName: "counter" },
+      updated: ["回数: 1"],
+      count: 1,
+    });
+  });
+
+  test("ほかのユーザーが押すと、そのユーザーにだけ見えるエラーが届く", async () => {
+    const { simulator } = setup({ counter: Counter });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+    const [created] = simulator.getState().messages;
+
+    await simulator.handleAction({
+      kind: "component",
+      userId: OTHER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "\\+1"),
+      componentType: 2,
+    });
+    const [, error] = simulator.getState().messages;
+
+    expect({ content: error?.content, ephemeralTo: error?.ephemeralTo }).toStrictEqual({
+      content: "このメッセージを操作できるのは、コマンドを実行した人だけです。",
+      ephemeralTo: OTHER,
+    });
+  });
+
+  test("modal を開いて送信すると、元のメッセージが更新される", async () => {
+    const Rename = defineModal<Record<string, never>, { name: string }>(
+      "rename",
+      (_, { TextInput }) => (
+        <Modal title="名前を変更">
+          <TextInput name="name" label="新しい名前" />
+        </Modal>
+      ),
+    );
+    const Item = defineView("item", () => {
+      const [name, setName] = useState("りんご");
+      const rename = useModal(Rename, { onSubmit: (values) => setName(values.name) });
+      return (
+        <>
+          <TextDisplay>{name}</TextDisplay>
+          <ActionRow>
+            <Button onClick={() => rename.open({})}>編集</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { simulator } = setup({ item: Item });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "item",
+    });
+    const [created] = simulator.getState().messages;
+
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "編集"),
+      componentType: 2,
+    });
+    const modal = simulator.getState().modals[TESTER];
+    await simulator.handleAction({
+      kind: "modal-submit",
+      userId: TESTER,
+      values: { name: "みかん" },
+    });
+
+    expect({
+      title: modal?.title,
+      texts: textsOf(simulator.getState().messages[0]),
+      modals: simulator.getState().modals,
+    }).toStrictEqual({ title: "名前を変更", texts: ["みかん"], modals: {} });
+  });
+
+  test("Suspense の差し替えは webhook での編集でメッセージに反映される", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Report = defineView("report", () => (
+      <Suspense timeout={0} fallback={<TextDisplay>集計中</TextDisplay>}>
+        <Slow />
+      </Suspense>
+    ));
+    const { simulator, tasks } = setup({ report: Report });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "report",
+    });
+    const before = textsOf(simulator.getState().messages[0]);
+    gate.resolve();
+    await tasks.drain();
+
+    expect({ before, after: textsOf(simulator.getState().messages[0]) }).toStrictEqual({
+      before: ["集計中"],
+      after: ["結果"],
+    });
+  });
+
+  test("Bot とのやり取りを記録する", async () => {
+    const { simulator } = setup({ counter: Counter });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+
+    expect(simulator.getState().logs.map((log) => `${log.direction} ${log.summary}`)).toStrictEqual(
+      ["← コマンドを登録しました（1 件）", "→ /counter", "← 応答 200"],
+    );
+  });
+});

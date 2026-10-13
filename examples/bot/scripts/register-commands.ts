@@ -11,7 +11,9 @@ const commands = [
   { name: "profile", description: "modal でプロフィールを編集します", type: 1 },
 ];
 
-const response = await fetch(`https://discord.com/api/v10/applications/${applicationId}/commands`, {
+// シミュレータに登録するときは DISCORD_API_BASE_URL にその URL を設定する
+const baseUrl = process.env.DISCORD_API_BASE_URL ?? "https://discord.com/api/v10";
+const response = await fetch(`${baseUrl}/applications/${applicationId}/commands`, {
   method: "PUT",
   headers: { "content-type": "application/json", authorization: `Bot ${token}` },
   body: JSON.stringify(commands),

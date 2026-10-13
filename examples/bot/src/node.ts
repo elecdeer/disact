@@ -10,7 +10,12 @@ if (publicKey === undefined) {
 const port = Number(process.env.PORT ?? 3000);
 
 const tasks = createBackgroundTasks();
-const bot = createBot({ publicKey, store: createMemoryStateStore() });
+const bot = createBot({
+  publicKey,
+  store: createMemoryStateStore(),
+  // シミュレータを使うときは、その Discord API の URL を設定する
+  apiBaseUrl: process.env.DISCORD_API_BASE_URL,
+});
 const server = createServer(toNodeListener(bot, { waitUntil: tasks.waitUntil }));
 
 server.listen(port, () => {
