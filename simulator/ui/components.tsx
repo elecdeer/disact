@@ -1,6 +1,7 @@
-import { type MouseEvent, type ReactNode, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { SimState } from "../src/shared/types.ts";
 import { useInspect } from "./inspector.tsx";
+import { SelectMenu, type SelectMenuOption } from "./SelectMenu.tsx";
 import { Markdown } from "./markdown.tsx";
 
 /** コンポーネントの JSON（Discord の形そのまま） */
@@ -63,117 +64,65 @@ const emojiOf = (value: unknown): string => {
   return value.id === undefined || value.id === null ? name : `:${name}:`;
 };
 
-const SELECT_CLASS =
-  "w-full max-w-[400px] rounded border border-surface-darker bg-surface-darker p-2 text-sm text-fg disabled:opacity-50";
-
 /**
- * セレクトメニュー。複数選べるものは、選んでから「決定」で送る。
+ * セレクトメニューの JSON を描画する。
  */
 const Select = (props: { component: Json; state: SimState; interact: Interact }): ReactNode => {
   const { component, state } = props;
   const type = typeof component.type === "number" ? component.type : 3;
-  const max = typeof component.max_values === "number" ? component.max_values : 1;
-  const options: { value: string; label: string; selected: boolean }[] =
+  const options: SelectMenuOption[] =
     type === 3
       ? list(component.options)
           .filter(isJson)
           .map((option) => ({
             value: str(option.value) ?? "",
-            label: `${emojiOf(option.emoji)} ${str(option.label) ?? ""}`.trim(),
-            selected: option.default === true,
+            label: str(option.label) ?? "",
+            description: str(option.description),
+            emoji: emojiOf(option.emoji) || undefined,
           }))
       : [
           ...(type === 5 || type === 7
             ? state.users.map((user) => ({
                 value: user.id,
-                label: `@${user.globalName}`,
-                selected: false,
+                label: user.globalName,
+                description: `@${user.username}`,
+                emoji: "👤",
               }))
             : []),
           ...(type === 6 || type === 7
-            ? state.roles.map((role) => ({
-                value: role.id,
-                label: `@${role.name}`,
-                selected: false,
-              }))
+            ? state.roles.map((role) => ({ value: role.id, label: role.name, emoji: "🛡️" }))
             : []),
           ...(type === 8
             ? state.channels.map((channel) => ({
                 value: channel.id,
-                label: `#${channel.name}`,
-                selected: false,
+                label: channel.name,
+                emoji: "#",
               }))
             : []),
         ];
-  const defaults = new Set([
-    ...options.filter((option) => option.selected).map((option) => option.value),
+  const defaults = [
+    ...list(component.options)
+      .filter(isJson)
+      .filter((option) => option.default === true)
+      .map((option) => str(option.value) ?? ""),
     ...list(component.default_values)
       .filter(isJson)
       .map((value) => str(value.id) ?? ""),
-  ]);
-  const [selected, setSelected] = useState<string[]>([...defaults]);
+  ];
   const customId = str(component.custom_id) ?? "";
   const onContextMenu = useInspectOnContextMenu(customId);
-  const disabled = component.disabled === true;
-  const placeholder = str(component.placeholder) ?? "選択してください";
-
-  if (max <= 1) {
-    return (
-      <select
-        className={SELECT_CLASS}
-        disabled={disabled}
-        value={[...defaults][0] ?? ""}
-        title="右クリックで custom_id を解読"
-        onContextMenu={onContextMenu}
-        onChange={(event) => props.interact(customId, type, [event.target.value])}
-      >
-        <option value="" disabled>
-          {placeholder}
-        </option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
   return (
-    <div
-      className={`${SELECT_CLASS} flex flex-col gap-1`}
+    <SelectMenu
+      options={options}
+      placeholder={str(component.placeholder) ?? "選択してください"}
+      minValues={typeof component.min_values === "number" ? component.min_values : 1}
+      maxValues={typeof component.max_values === "number" ? component.max_values : 1}
+      disabled={component.disabled === true}
+      defaultValues={defaults}
       title="右クリックで custom_id を解読"
       onContextMenu={onContextMenu}
-    >
-      <div className="text-muted">
-        {placeholder}（最大 {max} 個）
-      </div>
-      {options.map((option) => (
-        <label key={option.value} className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="accent-primary"
-            disabled={disabled}
-            checked={selected.includes(option.value)}
-            onChange={(event) =>
-              setSelected((current) =>
-                event.target.checked
-                  ? [...current, option.value].slice(-max)
-                  : current.filter((value) => value !== option.value),
-              )
-            }
-          />
-          {option.label}
-        </label>
-      ))}
-      <button
-        type="button"
-        className={`${buttonClass("primary")} self-start`}
-        disabled={disabled}
-        onClick={() => props.interact(customId, type, selected)}
-      >
-        決定
-      </button>
-    </div>
+      onSelect={(values) => props.interact(customId, type, values)}
+    />
   );
 };
 

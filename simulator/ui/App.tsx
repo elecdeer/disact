@@ -1,18 +1,19 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { SimAction, SimLogEntry, SimMessage, SimState } from "../src/shared/types.ts";
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { SimMessage, SimState } from "../src/shared/types.ts";
 import { buttonClass, ComponentView } from "./components.tsx";
 import { CustomIdInspector, InspectProvider } from "./inspector.tsx";
-import { JsonView } from "./json-view.tsx";
+import { LogPanel } from "./LogPanel.tsx";
 import { Markdown } from "./markdown.tsx";
 import { ModalDialog } from "./ModalDialog.tsx";
-import { rpc } from "./rpc.ts";
-
-/**
- * 操作をシミュレータのサーバーに送る。結果は状態の更新として届くので待たない。
- */
-const post = (action: SimAction): void => {
-  rpc.action(action).catch((error: unknown) => console.error(error));
-};
+import {
+  isBoolean,
+  isNumber,
+  isString,
+  useMediaQuery,
+  usePersistentState,
+} from "./persistent-state.ts";
+import { ResizeHandle } from "./ResizeHandle.tsx";
+import { post, rpc } from "./rpc.ts";
 
 /** 接続が切れたときに、つなぎ直すまで待つ時間 */
 const RECONNECT_DELAY_MS = 1000;
@@ -51,18 +52,51 @@ const useSimState = (): { state: SimState | undefined; connected: boolean } => {
 /**
  * 1 件のメッセージ。
  */
+/** 編集されたメッセージを目立たせる時間 */
+const FLASH_MS = 1200;
+
+/**
+ * 値が変わってからしばらくの間 true を返す。最初の描画では true にしない。
+ */
+const useFlash = (value: unknown): boolean => {
+  const [flashing, setFlashing] = useState(false);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (value === undefined) return;
+    setFlashing(true);
+    const timer = setTimeout(() => setFlashing(false), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return flashing;
+};
+
 const MessageView = (props: {
   message: SimMessage;
   state: SimState;
   userId: string;
+  highlighted: boolean;
+  onShowLogs: () => void;
 }): ReactNode => {
   const { message, state, userId } = props;
   const invoker = state.users.find((user) => user.id === message.interaction?.userId);
   const failure = message.failures[userId];
+  const flashing = useFlash(message.editedAt);
   return (
     <div
-      className={`group -mx-4 px-4 py-1 hover:bg-black/5 ${message.ephemeralTo === undefined ? "" : "bg-primary/5"}`}
+      className={`group relative -mx-4 px-4 py-1 transition-colors duration-700 ${flashing ? "bg-[#f0b232]/15" : props.highlighted ? "bg-primary/15" : message.ephemeralTo === undefined ? "hover:bg-black/5" : "bg-primary/5 hover:bg-primary/10"}`}
     >
+      <button
+        type="button"
+        className="absolute top-0 right-4 hidden -translate-y-1/2 cursor-pointer rounded border border-surface-darker bg-surface px-2 py-0.5 text-xs text-muted shadow group-hover:block hover:text-fg"
+        title="このメッセージに関わる操作のログだけを表示"
+        onClick={props.onShowLogs}
+      >
+        ログ
+      </button>
       {message.interaction === undefined ? null : (
         <div className="mb-0.5 text-xs text-muted">
           ↱ <span className="text-fg">{invoker?.globalName ?? "?"}</span> が{" "}
@@ -83,6 +117,14 @@ const MessageView = (props: {
             <span className="ml-1 text-xs text-muted">
               {new Date(message.createdAt).toLocaleTimeString("ja-JP")}
             </span>
+            {message.editedAt === undefined ? null : (
+              <span
+                className="text-[10px] text-muted"
+                title={`${new Date(message.editedAt).toLocaleTimeString("ja-JP")} に編集`}
+              >
+                (編集済)
+              </span>
+            )}
           </div>
           {message.status === "thinking" ? (
             <div className="animate-pulse text-sm text-muted">disact-bot が考え中…</div>
@@ -174,60 +216,34 @@ const CommandBar = (props: { state: SimState; onRun: (name: string) => void }): 
   );
 };
 
-/**
- * ログの 1 件。開いたときだけ中身を色付けする（ハイライトは重いため）。
- */
-const LogEntry = (props: {
-  entry: SimLogEntry;
-  onCustomId: (customId: string) => void;
-}): ReactNode => {
-  const { entry } = props;
-  const [open, setOpen] = useState(false);
-  const outgoing = entry.direction === "→";
-  return (
-    <details
-      className="border-b border-surface-dark"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="flex cursor-pointer items-center gap-2 px-2 py-1.5 hover:bg-surface-dark">
-        <span className="shrink-0 font-mono text-[10px] text-muted">
-          {new Date(entry.time).toLocaleTimeString("ja-JP")}
-        </span>
-        <span
-          className={`shrink-0 rounded-sm px-1 font-mono text-[10px] font-semibold whitespace-nowrap ${outgoing ? "bg-primary/30 text-[#c9cdfb]" : "bg-success/30 text-[#7ee2a1]"}`}
-          title={outgoing ? "Bot への送信" : "Bot からの応答や API の呼び出し"}
-        >
-          {outgoing ? "→ Bot" : "← Bot"}
-        </span>
-        <span className="truncate">{entry.summary}</span>
-      </summary>
-      {open ? (
-        <div className="bg-[#0d1117] px-3 py-2">
-          <JsonView value={entry.payload} onCustomId={props.onCustomId} />
-        </div>
-      ) : null}
-    </details>
-  );
-};
-
 /** 右側のパネルで開いている区画 */
 interface PanelSections {
   readonly logs: boolean;
   readonly inspector: boolean;
 }
 
+const isPanelSections = (value: unknown): value is PanelSections =>
+  typeof value === "object" &&
+  value !== null &&
+  "logs" in value &&
+  typeof value.logs === "boolean" &&
+  "inspector" in value &&
+  typeof value.inspector === "boolean";
+
 /**
- * 右側のパネルの、開閉できる区画。開いている区画で高さを分け合う。
+ * 右側のパネルの、開閉できる区画。
  */
 const PanelSection = (props: {
   title: string;
   open: boolean;
+  grow: number;
   onToggle: () => void;
   actions?: ReactNode;
   children: ReactNode;
 }): ReactNode => (
   <section
-    className={`flex min-h-0 flex-col border-b border-surface-dark ${props.open ? "flex-1" : "shrink-0"}`}
+    className={`flex min-h-0 flex-col border-b border-surface-dark ${props.open ? "basis-0" : "shrink-0"}`}
+    style={props.open ? { flexGrow: props.grow } : undefined}
   >
     <div className="flex shrink-0 items-center gap-2 bg-surface-dark/40 px-2">
       <button
@@ -245,23 +261,40 @@ const PanelSection = (props: {
   </section>
 );
 
+/** 区画の高さの割合の範囲（どちらかが潰れきらないようにする） */
+const MIN_SPLIT = 0.15;
+const MAX_SPLIT = 0.85;
+
 /**
- * 右側のパネル（ログと custom_id の解読）。2 つの区画は同時に開ける。
+ * 右側のパネル（ログと custom_id の解読）。2 つの区画は同時に開け、境目をドラッグして高さを分けられる。
  */
 const SidePanel = (props: {
   state: SimState;
   sections: PanelSections;
   onSectionsChange: (sections: PanelSections) => void;
+  split: number;
+  onSplitChange: (split: number) => void;
   customId: string;
   onCustomIdChange: (customId: string) => void;
   onInspect: (customId: string) => void;
+  messageFilter: string | undefined;
+  onClearFilter: () => void;
+  resizeHandle: ReactNode;
 }): ReactNode => {
   const { sections } = props;
+  const panelRef = useRef<HTMLElement>(null);
+  const splitAtStart = useRef(props.split);
   return (
-    <aside className="flex min-h-0 flex-col bg-surface-darker text-xs max-[1100px]:col-span-full max-[1100px]:border-t max-[1100px]:border-surface-dark">
+    <aside
+      ref={panelRef}
+      className="relative flex min-h-0 flex-col bg-surface-darker text-xs max-[1100px]:col-span-full max-[1100px]:border-t max-[1100px]:border-surface-dark"
+    >
+      {props.resizeHandle}
       <PanelSection
         title={`ログ（${props.state.logs.length}）`}
         open={sections.logs}
+        // 片方だけ開いているときは、その区画が高さをすべて使う
+        grow={sections.inspector ? props.split : 1}
         onToggle={() => props.onSectionsChange({ ...sections, logs: !sections.logs })}
         actions={
           <button
@@ -274,13 +307,33 @@ const SidePanel = (props: {
           </button>
         }
       >
-        {[...props.state.logs].reverse().map((entry) => (
-          <LogEntry key={entry.id} entry={entry} onCustomId={props.onInspect} />
-        ))}
+        <LogPanel
+          state={props.state}
+          messageFilter={props.messageFilter}
+          onClearFilter={props.onClearFilter}
+          onCustomId={props.onInspect}
+        />
       </PanelSection>
+      {sections.logs && sections.inspector ? (
+        <ResizeHandle
+          axis="y"
+          className="relative -my-1 h-2 shrink-0"
+          label="ドラッグでログと解読の高さを変える"
+          onResizeStart={() => {
+            splitAtStart.current = props.split;
+          }}
+          onResize={(delta) => {
+            const height = panelRef.current?.clientHeight ?? 1;
+            props.onSplitChange(
+              Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, splitAtStart.current + delta / height)),
+            );
+          }}
+        />
+      ) : null}
       <PanelSection
         title="custom_id の解読"
         open={sections.inspector}
+        grow={sections.logs ? 1 - props.split : 1}
         onToggle={() => props.onSectionsChange({ ...sections, inspector: !sections.inspector })}
       >
         <CustomIdInspector customId={props.customId} onChange={props.onCustomIdChange} />
@@ -289,17 +342,53 @@ const SidePanel = (props: {
   );
 };
 
+/** パネルの大きさの範囲 */
+const PANEL_WIDTH = { initial: 420, min: 280, max: 900 };
+const PANEL_HEIGHT = { initial: 300, min: 120, max: 700 };
+/** 狭い画面ではパネルを下に置く */
+const NARROW_QUERY = "(max-width: 1100px)";
+
+/**
+ * 値を範囲に収める。
+ */
+const clamp = (value: number, range: { min: number; max: number }): number =>
+  Math.min(range.max, Math.max(range.min, value));
+
 export const App = (): ReactNode => {
   const { state, connected } = useSimState();
-  const [userId, setUserId] = useState("100000000000000001");
-  const [channelId, setChannelId] = useState("600000000000000001");
-  const [panelVisible, setPanelVisible] = useState(true);
-  const [sections, setSections] = useState<PanelSections>({ logs: true, inspector: false });
+  // 画面の好みは再読み込みしても残す
+  const [userId, setUserId] = usePersistentState("userId", "100000000000000001", isString);
+  const [channelId, setChannelId] = usePersistentState("channelId", "600000000000000001", isString);
+  const [panelVisible, setPanelVisible] = usePersistentState("panelVisible", true, isBoolean);
+  const [sections, setSections] = usePersistentState<PanelSections>(
+    "panelSections",
+    { logs: true, inspector: false },
+    isPanelSections,
+  );
+  const [panelWidth, setPanelWidth] = usePersistentState(
+    "panelWidth",
+    PANEL_WIDTH.initial,
+    isNumber,
+  );
+  const [panelHeight, setPanelHeight] = usePersistentState(
+    "panelHeight",
+    PANEL_HEIGHT.initial,
+    isNumber,
+  );
+  const [split, setSplit] = usePersistentState("panelSplit", 0.6, isNumber);
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const sizeAtStart = useRef(0);
   const [customId, setCustomId] = useState("");
+  const [messageFilter, setMessageFilter] = useState<string>();
   const inspect = (id: string) => {
     setCustomId(id);
     setPanelVisible(true);
     setSections((current) => ({ ...current, inspector: true }));
+  };
+  const showLogsFor = (messageId: string) => {
+    setMessageFilter(messageId);
+    setPanelVisible(true);
+    setSections((current) => ({ ...current, logs: true }));
   };
   const visible = useMemo(
     () =>
@@ -321,12 +410,30 @@ export const App = (): ReactNode => {
   if (state === undefined) return <div className="p-8">シミュレータに接続しています…</div>;
   const modal = state.modals[userId];
   const channel = state.channels.find((item) => item.id === channelId);
+  // 絞り込んだメッセージが消えたら（全消去など）、絞り込みも外す
+  const filter = state.messages.some((message) => message.id === messageFilter)
+    ? messageFilter
+    : undefined;
+  const width = clamp(panelWidth, PANEL_WIDTH);
+  const height = clamp(panelHeight, PANEL_HEIGHT);
+  const gridStyle: CSSProperties = !panelVisible
+    ? { gridTemplateColumns: narrow ? "200px minmax(0, 1fr)" : "240px minmax(0, 1fr)" }
+    : narrow
+      ? {
+          gridTemplateColumns: "200px minmax(0, 1fr)",
+          gridTemplateRows: `minmax(0, 1fr) ${height}px`,
+        }
+      : { gridTemplateColumns: `240px minmax(0, 1fr) ${width}px` };
+  // modal の背景はパネルを覆わず、modal を開いたまま custom_id の解読などを使えるようにする
+  const backdropStyle: CSSProperties | undefined = !panelVisible
+    ? undefined
+    : narrow
+      ? { bottom: height }
+      : { right: width };
 
   return (
     <InspectProvider value={inspect}>
-      <div
-        className={`grid h-screen ${!panelVisible ? "grid-cols-[240px_1fr]" : "grid-cols-[240px_1fr_420px] max-[1100px]:grid-cols-[200px_1fr] max-[1100px]:grid-rows-[1fr_35vh]"}`}
-      >
+      <div className="grid h-screen" style={gridStyle}>
         <aside className="flex min-h-0 flex-col gap-1 overflow-y-auto bg-surface-dark px-2 py-3">
           <div className="mb-2 border-b border-surface-darker px-2 pb-3 font-bold">
             disact シミュレータ
@@ -387,7 +494,14 @@ export const App = (): ReactNode => {
           </header>
           <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4" ref={messagesRef}>
             {visible.map((message) => (
-              <MessageView key={message.id} message={message} state={state} userId={userId} />
+              <MessageView
+                key={message.id}
+                message={message}
+                state={state}
+                userId={userId}
+                highlighted={message.id === filter}
+                onShowLogs={() => showLogsFor(message.id)}
+              />
             ))}
           </div>
           <CommandBar
@@ -400,9 +514,40 @@ export const App = (): ReactNode => {
             state={state}
             sections={sections}
             onSectionsChange={setSections}
+            split={clamp(split, { min: MIN_SPLIT, max: MAX_SPLIT })}
+            onSplitChange={setSplit}
             customId={customId}
             onCustomIdChange={setCustomId}
             onInspect={inspect}
+            messageFilter={filter}
+            onClearFilter={() => setMessageFilter(undefined)}
+            resizeHandle={
+              narrow ? (
+                <ResizeHandle
+                  axis="y"
+                  className="absolute inset-x-0 -top-1 h-2"
+                  label="ドラッグでパネルの高さを変える"
+                  onResizeStart={() => {
+                    sizeAtStart.current = height;
+                  }}
+                  onResize={(delta) =>
+                    setPanelHeight(clamp(sizeAtStart.current - delta, PANEL_HEIGHT))
+                  }
+                />
+              ) : (
+                <ResizeHandle
+                  axis="x"
+                  className="absolute inset-y-0 -left-1 w-2"
+                  label="ドラッグでパネルの幅を変える"
+                  onResizeStart={() => {
+                    sizeAtStart.current = width;
+                  }}
+                  onResize={(delta) =>
+                    setPanelWidth(clamp(sizeAtStart.current - delta, PANEL_WIDTH))
+                  }
+                />
+              )
+            }
           />
         )}
         {modal === undefined ? null : (
@@ -413,6 +558,7 @@ export const App = (): ReactNode => {
             state={state}
             onSubmit={(values) => post({ kind: "modal-submit", userId, values })}
             onClose={() => post({ kind: "modal-close", userId })}
+            backdropStyle={backdropStyle}
           />
         )}
       </div>

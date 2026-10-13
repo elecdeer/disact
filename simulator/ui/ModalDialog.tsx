@@ -1,6 +1,7 @@
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import type { SimModal, SimModalValue, SimState } from "../src/shared/types.ts";
 import { buttonClass } from "./components.tsx";
+import { useInspect } from "./inspector.tsx";
 import { Markdown } from "./markdown.tsx";
 
 type Json = Record<string, unknown>;
@@ -163,7 +164,10 @@ export const ModalDialog = (props: {
   state: SimState;
   onSubmit: (values: Readonly<Record<string, SimModalValue>>) => void;
   onClose: () => void;
+  /** 背景で覆う範囲。右のパネルを modal の表示中も使えるよう、パネルの分を空ける */
+  backdropStyle?: CSSProperties;
 }): ReactNode => {
+  const inspect = useInspect();
   const fields = props.modal.components
     .filter(isJson)
     .flatMap((row) =>
@@ -176,7 +180,10 @@ export const ModalDialog = (props: {
   );
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-black/70">
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center bg-black/70"
+      style={props.backdropStyle}
+    >
       <form
         className="flex max-h-[90vh] w-[440px] flex-col gap-3 overflow-y-auto rounded-lg bg-surface p-4 shadow-2xl"
         onSubmit={(event) => {
@@ -184,7 +191,17 @@ export const ModalDialog = (props: {
           props.onSubmit(values);
         }}
       >
-        <h2 className="m-0 text-xl font-semibold">{props.modal.title}</h2>
+        <div className="flex items-start gap-2">
+          <h2 className="m-0 flex-1 text-xl font-semibold">{props.modal.title}</h2>
+          <button
+            type="button"
+            className="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] text-muted hover:bg-secondary/40 hover:text-fg"
+            title="この modal の custom_id を解読"
+            onClick={() => inspect(props.modal.customId)}
+          >
+            custom_id
+          </button>
+        </div>
         {props.modal.components.filter(isJson).map((row, index) => {
           if (row.type === 10) {
             return <Markdown key={index} source={str(row.content) ?? ""} state={props.state} />;
