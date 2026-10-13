@@ -518,6 +518,10 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         notify();
         return;
       }
+      case "clear-logs":
+        logs = [];
+        notify();
+        return;
       case "reset":
         messages = [];
         modals = {};

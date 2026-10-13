@@ -364,3 +364,22 @@ describe("Bot が応答しなかったとき", () => {
     });
   });
 });
+
+describe("ログのクリア", () => {
+  test("ログだけを消し、メッセージは残す", async () => {
+    const { simulator } = setup({ counter: Counter });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "counter",
+    });
+
+    await simulator.handleAction({ kind: "clear-logs" });
+
+    expect({
+      logs: simulator.getState().logs,
+      messages: simulator.getState().messages.length,
+    }).toStrictEqual({ logs: [], messages: 1 });
+  });
+});

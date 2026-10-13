@@ -210,43 +210,81 @@ const LogEntry = (props: {
   );
 };
 
-type Panel = "logs" | "inspector";
+/** 右側のパネルで開いている区画 */
+interface PanelSections {
+  readonly logs: boolean;
+  readonly inspector: boolean;
+}
 
 /**
- * 右側のパネル（ログと custom_id の解読）。
+ * 右側のパネルの、開閉できる区画。開いている区画で高さを分け合う。
+ */
+const PanelSection = (props: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  actions?: ReactNode;
+  children: ReactNode;
+}): ReactNode => (
+  <section
+    className={`flex min-h-0 flex-col border-b border-surface-dark ${props.open ? "flex-1" : "shrink-0"}`}
+  >
+    <div className="flex shrink-0 items-center gap-2 bg-surface-dark/40 px-2">
+      <button
+        type="button"
+        className="flex flex-1 cursor-pointer items-center gap-1.5 py-2 text-left font-semibold text-fg"
+        aria-expanded={props.open}
+        onClick={props.onToggle}
+      >
+        <span className="w-3 text-muted">{props.open ? "▾" : "▸"}</span>
+        {props.title}
+      </button>
+      {props.actions}
+    </div>
+    {props.open ? <div className="min-h-0 flex-1 overflow-y-auto">{props.children}</div> : null}
+  </section>
+);
+
+/**
+ * 右側のパネル（ログと custom_id の解読）。2 つの区画は同時に開ける。
  */
 const SidePanel = (props: {
   state: SimState;
-  panel: Panel;
-  onPanelChange: (panel: Panel) => void;
+  sections: PanelSections;
+  onSectionsChange: (sections: PanelSections) => void;
   customId: string;
   onCustomIdChange: (customId: string) => void;
   onInspect: (customId: string) => void;
 }): ReactNode => {
-  const tab = (panel: Panel, label: string) => (
-    <button
-      type="button"
-      className={`cursor-pointer border-b-2 px-3 py-2 text-xs font-semibold ${props.panel === panel ? "border-primary text-fg" : "border-transparent text-muted hover:text-fg"}`}
-      onClick={() => props.onPanelChange(panel)}
-    >
-      {label}
-    </button>
-  );
+  const { sections } = props;
   return (
     <aside className="flex min-h-0 flex-col bg-surface-darker text-xs max-[1100px]:col-span-full max-[1100px]:border-t max-[1100px]:border-surface-dark">
-      <div className="flex shrink-0 border-b border-surface-dark">
-        {tab("logs", `ログ（${props.state.logs.length}）`)}
-        {tab("inspector", "custom_id の解読")}
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {props.panel === "logs" ? (
-          [...props.state.logs]
-            .reverse()
-            .map((entry) => <LogEntry key={entry.id} entry={entry} onCustomId={props.onInspect} />)
-        ) : (
-          <CustomIdInspector customId={props.customId} onChange={props.onCustomIdChange} />
-        )}
-      </div>
+      <PanelSection
+        title={`ログ（${props.state.logs.length}）`}
+        open={sections.logs}
+        onToggle={() => props.onSectionsChange({ ...sections, logs: !sections.logs })}
+        actions={
+          <button
+            type="button"
+            className="cursor-pointer rounded px-2 py-0.5 text-muted hover:bg-secondary/40 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={props.state.logs.length === 0}
+            onClick={() => post({ kind: "clear-logs" })}
+          >
+            クリア
+          </button>
+        }
+      >
+        {[...props.state.logs].reverse().map((entry) => (
+          <LogEntry key={entry.id} entry={entry} onCustomId={props.onInspect} />
+        ))}
+      </PanelSection>
+      <PanelSection
+        title="custom_id の解読"
+        open={sections.inspector}
+        onToggle={() => props.onSectionsChange({ ...sections, inspector: !sections.inspector })}
+      >
+        <CustomIdInspector customId={props.customId} onChange={props.onCustomIdChange} />
+      </PanelSection>
     </aside>
   );
 };
@@ -255,11 +293,13 @@ export const App = (): ReactNode => {
   const { state, connected } = useSimState();
   const [userId, setUserId] = useState("100000000000000001");
   const [channelId, setChannelId] = useState("600000000000000001");
-  const [panel, setPanel] = useState<Panel | undefined>("logs");
+  const [panelVisible, setPanelVisible] = useState(true);
+  const [sections, setSections] = useState<PanelSections>({ logs: true, inspector: false });
   const [customId, setCustomId] = useState("");
   const inspect = (id: string) => {
     setCustomId(id);
-    setPanel("inspector");
+    setPanelVisible(true);
+    setSections((current) => ({ ...current, inspector: true }));
   };
   const visible = useMemo(
     () =>
@@ -285,7 +325,7 @@ export const App = (): ReactNode => {
   return (
     <InspectProvider value={inspect}>
       <div
-        className={`grid h-screen ${panel === undefined ? "grid-cols-[240px_1fr]" : "grid-cols-[240px_1fr_420px] max-[1100px]:grid-cols-[200px_1fr] max-[1100px]:grid-rows-[1fr_35vh]"}`}
+        className={`grid h-screen ${!panelVisible ? "grid-cols-[240px_1fr]" : "grid-cols-[240px_1fr_420px] max-[1100px]:grid-cols-[200px_1fr] max-[1100px]:grid-rows-[1fr_35vh]"}`}
       >
         <aside className="flex min-h-0 flex-col gap-1 overflow-y-auto bg-surface-dark px-2 py-3">
           <div className="mb-2 border-b border-surface-darker px-2 pb-3 font-bold">
@@ -322,9 +362,9 @@ export const App = (): ReactNode => {
             <button
               type="button"
               className={buttonClass("secondary")}
-              onClick={() => setPanel(panel === undefined ? "logs" : undefined)}
+              onClick={() => setPanelVisible(!panelVisible)}
             >
-              パネルを{panel === undefined ? "表示" : "隠す"}
+              パネルを{panelVisible ? "隠す" : "表示"}
             </button>
             <button
               type="button"
@@ -355,11 +395,11 @@ export const App = (): ReactNode => {
             onRun={(name) => post({ kind: "command", userId, channelId, name })}
           />
         </main>
-        {panel === undefined ? null : (
+        {!panelVisible ? null : (
           <SidePanel
             state={state}
-            panel={panel}
-            onPanelChange={setPanel}
+            sections={sections}
+            onSectionsChange={setSections}
             customId={customId}
             onCustomIdChange={setCustomId}
             onInspect={inspect}

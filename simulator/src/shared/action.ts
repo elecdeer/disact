@@ -29,6 +29,7 @@ export const simActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("modal-close"), userId: z.string() }),
   z.object({ kind: z.literal("reset") }),
+  z.object({ kind: z.literal("clear-logs") }),
 ]);
 
 export type SimModalValue = z.infer<typeof simModalValueSchema>;
