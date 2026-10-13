@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { RPCHandler } from "@orpc/server/node";
 import type { Connect, HttpServer, Logger, Plugin } from "vite-plus";
-import { loadCommands, saveCommands } from "./commands-file.ts";
+import { loadCommands, loadLatency, saveJson } from "./settings-file.ts";
 import { loadKeys, type SimulatorKeys } from "./keys.ts";
 import { createRouter } from "./router.ts";
 import { createSimulator } from "./simulator.ts";
@@ -49,14 +49,19 @@ const sendJson = (response: ServerResponse, status: number, body: unknown): void
  * Discord API のモックと UI 向けの RPC を処理するミドルウェアを作る。
  */
 const createMiddleware = async (options: SimulatorPluginOptions, keys: SimulatorKeys) => {
-  // 登録されたコマンドは鍵と同じ場所に保存し、Vite が再起動しても登録し直さずに済むようにする
+  // 登録されたコマンドと遅延の設定は鍵と同じ場所に保存し、Vite が再起動しても残るようにする
   const commandsPath = join(dirname(options.keyPath), "commands.json");
+  const latencyPath = join(dirname(options.keyPath), "latency.json");
   const simulator = createSimulator({
     botUrl: options.botUrl,
     ...keys,
     initialCommands: await loadCommands(commandsPath),
     onCommandsChange: (commands) => {
-      saveCommands(commandsPath, commands).catch((error: unknown) => console.error(error));
+      saveJson(commandsPath, commands).catch((error: unknown) => console.error(error));
+    },
+    initialLatency: await loadLatency(latencyPath),
+    onLatencyChange: (latency) => {
+      saveJson(latencyPath, latency).catch((error: unknown) => console.error(error));
     },
   });
   const rpc = new RPCHandler(createRouter(simulator));
@@ -68,7 +73,7 @@ const createMiddleware = async (options: SimulatorPluginOptions, keys: Simulator
   ): Promise<void> => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (url.pathname.startsWith(`${DISCORD_API_PREFIX}/`)) {
-      const result = simulator.handleDiscordApi(
+      const result = await simulator.handleDiscordApi(
         request.method ?? "GET",
         url.pathname.slice(DISCORD_API_PREFIX.length),
         await readJson(request),

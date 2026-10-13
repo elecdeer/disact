@@ -99,7 +99,7 @@ describe("createRouter", () => {
     const iterator = await client.state(undefined, { signal: controller.signal });
 
     const first = await iterator.next();
-    simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+    await simulator.handleDiscordApi("PUT", "/applications/1/commands", [
       { name: "ping", description: "疎通確認" },
     ]);
     const second = await iterator.next();

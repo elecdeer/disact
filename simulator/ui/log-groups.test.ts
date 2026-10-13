@@ -14,6 +14,7 @@ const entry = (id: number, interactionId?: string, error = false): SimLogEntry =
   interactionId,
   status: undefined,
   durationMs: undefined,
+  delayMs: 0,
   error,
 });
 

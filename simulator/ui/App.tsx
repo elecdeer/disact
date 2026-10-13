@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useStat
 import type { SimMessage, SimState } from "../src/shared/types.ts";
 import { buttonClass, ComponentView } from "./components.tsx";
 import { CustomIdInspector, InspectProvider } from "./inspector.tsx";
+import { LatencySettings } from "./LatencySettings.tsx";
 import { LogPanel } from "./LogPanel.tsx";
 import { Markdown } from "./markdown.tsx";
 import { ModalDialog } from "./ModalDialog.tsx";
@@ -463,6 +464,7 @@ export const App = (): ReactNode => {
               ))}
             </select>
           </label>
+          <LatencySettings latency={state.latency} />
           <div className="flex flex-col gap-1.5 p-2 text-xs text-muted">
             <div className="break-all">送信先: {state.botUrl}</div>
             <div className="break-all">公開鍵: {state.publicKey}</div>

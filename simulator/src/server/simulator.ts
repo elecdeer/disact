@@ -3,6 +3,8 @@ import type {
   SimAction,
   SimChannel,
   SimCommand,
+  SimDelayRange,
+  SimLatency,
   SimInteraction,
   SimLogEntry,
   SimMessage,
@@ -86,7 +88,26 @@ export interface SimulatorOptions {
   readonly initialCommands?: readonly SimCommand[];
   /** Bot がコマンドを登録し直したときに呼ばれる。再起動しても残すために保存する */
   readonly onCommandsChange?: (commands: readonly SimCommand[]) => void;
+  /** 前回の起動時の遅延の設定。省略時は遅延なし */
+  readonly initialLatency?: SimLatency;
+  /** 遅延の設定が変わったときに呼ばれる */
+  readonly onLatencyChange?: (latency: SimLatency) => void;
+  /** 待つ処理と乱数。テストで差し替える */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly random?: () => number;
 }
+
+/** 遅延なし */
+export const NO_LATENCY: SimLatency = {
+  interaction: { min: 0, max: 0 },
+  api: { min: 0, max: 0 },
+};
+
+/**
+ * 範囲からランダムに遅延を選ぶ。
+ */
+export const pickDelay = (range: SimDelayRange, random: () => number): number =>
+  Math.round(range.min + (range.max - range.min) * random());
 
 export interface Simulator {
   readonly getState: () => SimState;
@@ -94,12 +115,15 @@ export interface Simulator {
   readonly subscribe: (listener: (state: SimState) => void) => () => void;
   /** UI からの操作を処理する */
   readonly handleAction: (action: SimAction) => Promise<void>;
-  /** Bot からの Discord API の呼び出しを処理する。対応していないものは undefined */
+  /**
+   * Bot からの Discord API の呼び出しを処理する。対応していないものは undefined。
+   * 遅延が 0 なら、呼んだ時点で状態に反映する
+   */
   readonly handleDiscordApi: (
     method: string,
     path: string,
     body: unknown,
-  ) => ApiResponse | undefined;
+  ) => Promise<ApiResponse | undefined>;
 }
 
 /**
@@ -114,6 +138,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const createSimulator = (options: SimulatorOptions): Simulator => {
   const fetchImpl = options.fetch ?? fetch;
   const responseTimeoutMs = options.responseTimeoutMs ?? 3000;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const random = options.random ?? Math.random;
+  let latency = options.initialLatency ?? NO_LATENCY;
   // 保存してあったコマンドの ID と重ならないよう、それより大きい ID から振る
   let nextId = (options.initialCommands ?? []).reduce(
     (max, command) =>
@@ -146,6 +174,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     modals,
     logs,
     interactions,
+    latency,
   });
 
   const notify = (): void => {
@@ -157,7 +186,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     direction: SimLogEntry["direction"],
     summary: string,
     payload: unknown,
-    details: Partial<Pick<SimLogEntry, "interactionId" | "status" | "durationMs" | "error">> = {},
+    details: Partial<
+      Pick<SimLogEntry, "interactionId" | "status" | "durationMs" | "error" | "delayMs">
+    > = {},
   ): void => {
     logId += 1;
     const status = details.status;
@@ -172,6 +203,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         interactionId: details.interactionId,
         status,
         durationMs: details.durationMs,
+        delayMs: details.delayMs ?? 0,
         error: details.error ?? (status !== undefined && status >= 400),
       },
     ].slice(-MAX_LOGS);
@@ -477,7 +509,10 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     const body = JSON.stringify(interaction);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = sign(null, Buffer.from(timestamp + body), options.privateKey).toString("hex");
-    log("→", summary, interaction, { interactionId: token });
+    // 本物の Discord でも、操作してから Bot に届くまでに時間がかかる
+    const delay = pickDelay(latency.interaction, random);
+    if (delay > 0) await sleep(delay);
+    log("→", summary, interaction, { interactionId: token, delayMs: delay });
     notify();
     const startedAt = performance.now();
     try {
@@ -609,6 +644,11 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         notify();
         return;
       }
+      case "set-latency":
+        latency = action.latency;
+        options.onLatencyChange?.(latency);
+        notify();
+        return;
       case "clear-logs":
         logs = [];
         interactions = {};
@@ -755,11 +795,14 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     return undefined;
   };
 
-  const handleDiscordApi = (
+  const handleDiscordApi = async (
     method: string,
     path: string,
     body: unknown,
-  ): ApiResponse | undefined => {
+  ): Promise<ApiResponse | undefined> => {
+    // 遅延が 0 なら await しないので、呼び出した時点で状態に反映される
+    const delay = pickDelay(latency.api, random);
+    if (delay > 0) await sleep(delay);
     const result = routeDiscordApi(method, path, body);
     // 未対応の API も、Bot の不具合に気づけるようログに残す
     log("←", result?.summary ?? `未対応の API: ${method} ${path}`, body, {
@@ -768,6 +811,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
           ? result.interactionId
           : undefined,
       status: result?.response.status ?? 404,
+      delayMs: delay,
     });
     notify();
     return result?.response;

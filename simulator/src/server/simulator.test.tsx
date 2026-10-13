@@ -47,7 +47,7 @@ const setup = (commands: Readonly<Record<string, ViewDefinition<object>>>) => {
   // Bot からの Discord API の呼び出しを、シミュレータの handleDiscordApi に渡す
   const apiFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const result = holder.simulator?.handleDiscordApi(
+    const result = await holder.simulator?.handleDiscordApi(
       init?.method ?? "GET",
       new URL(urlOf(input)).pathname.replace(/^\/api\/v10/, ""),
       body,
@@ -77,7 +77,8 @@ const setup = (commands: Readonly<Record<string, ViewDefinition<object>>>) => {
       handler(new Request(urlOf(input), init), { waitUntil: tasks.waitUntil }),
   });
   holder.simulator = simulator;
-  simulator.handleDiscordApi(
+  // 遅延が 0 なので、呼んだ時点で登録される
+  void simulator.handleDiscordApi(
     "PUT",
     "/applications/900000000000000001/commands",
     Object.keys(commands).map((name) => ({ name, description: name })),
@@ -289,7 +290,8 @@ describe("Bot が応答しなかったとき", () => {
         return respond(init?.signal ?? undefined);
       },
     });
-    simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+    // 遅延が 0 なので、呼んだ時点で登録される
+    void simulator.handleDiscordApi("PUT", "/applications/1/commands", [
       { name: "ping", description: "ping" },
     ]);
     return simulator;
@@ -478,10 +480,10 @@ describe("ログと関係する記録", () => {
     });
   });
 
-  test("対応していない API の呼び出しも、失敗としてログに残す", () => {
+  test("対応していない API の呼び出しも、失敗としてログに残す", async () => {
     const { simulator } = setup({});
 
-    const response = simulator.handleDiscordApi("GET", "/channels/1/messages", undefined);
+    const response = await simulator.handleDiscordApi("GET", "/channels/1/messages", undefined);
     const last = simulator.getState().logs.at(-1);
 
     expect({
@@ -495,7 +497,7 @@ describe("ログと関係する記録", () => {
 });
 
 describe("コマンドの保存", () => {
-  test("保存してあったコマンドで始め、登録し直したら通知する。新しい ID は保存してあった ID と重ならない", () => {
+  test("保存してあったコマンドで始め、登録し直したら通知する。新しい ID は保存してあった ID と重ならない", async () => {
     const { privateKey } = generateKeyPairSync("ed25519");
     const saved: (readonly string[])[] = [];
     const simulator = createSimulator({
@@ -507,7 +509,7 @@ describe("コマンドの保存", () => {
     });
     const initial = simulator.getState().commands.map((command) => command.name);
 
-    simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+    await simulator.handleDiscordApi("PUT", "/applications/1/commands", [
       { name: "new", description: "" },
     ]);
     const [registered] = simulator.getState().commands;
@@ -517,5 +519,75 @@ describe("コマンドの保存", () => {
       saved,
       newer: BigInt(registered?.id ?? "0") > 1_000_000_000_000_000_050n,
     }).toStrictEqual({ initial: ["old"], saved: [["new"]], newer: true });
+  });
+});
+
+describe("遅延", () => {
+  /**
+   * 待った時間を記録する、Bot につながっていないシミュレータを作る。
+   */
+  const setupDelayed = () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const slept: number[] = [];
+    const saved: unknown[] = [];
+    const simulator = createSimulator({
+      botUrl: "http://bot/interactions",
+      privateKey,
+      publicKeyHex: "",
+      fetch: async () => Response.json({ type: 4, data: { content: "pong" } }),
+      sleep: async (ms) => {
+        slept.push(ms);
+      },
+      random: () => 0.5,
+      onLatencyChange: (latency) => saved.push(latency),
+    });
+    return { simulator, slept, saved };
+  };
+  const LATENCY = { interaction: { min: 100, max: 200 }, api: { min: 0, max: 1000 } };
+
+  test("設定を変えると状態に反映し、保存のために通知する", async () => {
+    const { simulator, saved } = setupDelayed();
+
+    await simulator.handleAction({ kind: "set-latency", latency: LATENCY });
+
+    expect({ state: simulator.getState().latency, saved }).toStrictEqual({
+      state: LATENCY,
+      saved: [LATENCY],
+    });
+  });
+
+  test("interaction の配送と API の応答を、範囲から選んだ時間だけ遅らせてログに残す", async () => {
+    const { simulator, slept } = setupDelayed();
+    await simulator.handleAction({ kind: "set-latency", latency: LATENCY });
+
+    await simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+      { name: "ping", description: "" },
+    ]);
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "ping",
+    });
+
+    expect({
+      slept,
+      logs: simulator.getState().logs.map((entry) => [entry.summary, entry.delayMs]),
+    }).toStrictEqual({
+      slept: [500, 150],
+      logs: [
+        ["コマンドを登録しました（1 件）", 500],
+        ["/ping", 150],
+        ["応答 200", 0],
+      ],
+    });
+  });
+
+  test("遅延が 0 なら待たない", async () => {
+    const { simulator, slept } = setupDelayed();
+
+    await simulator.handleDiscordApi("GET", "/applications/1/commands", undefined);
+
+    expect(slept).toStrictEqual([]);
   });
 });

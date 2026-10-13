@@ -7,6 +7,7 @@ Discord API のモックとして動き、disact で作った Bot をブラウ�
 - webhook での編集（Suspense の差し替え・flush・defer の後の更新）や、本人にだけ見えるメッセージも、本物の Discord と同じ流れで反映されます
 - Bot とのやり取り（送った interaction と応答、Bot からの API 呼び出し）を、色付きの JSON のログで確認できます。ログは操作ごとにまとめ、HTTP のステータスとかかった時間を表示します。メッセージにマウスを乗せて「ログ」を押すと、そのメッセージに関わる操作だけに絞り込めます
 - Bot がエラーを返したり 3 秒以内に応答しなかったりしたら、本物の Discord と同じようにチャンネルにも表示します
+- 本物の Discord のような遅延を入れられます。左の欄の「遅延」で、操作してから Bot に interaction が届くまでの時間と、Bot が呼んだ Discord API が応答するまでの時間を、範囲（この中からランダムに選びます）で設定します。「Discord 相当」「遅い回線」のプリセットもあります
 - custom_id を解読して、view の名前・バージョン・埋め込まれた props と state を確認できます。ログの `custom_id` を押すか、メッセージのボタンやセレクトメニューを右クリックするか、右のパネルに貼り付けて開きます
 
 ## 使い方
@@ -18,7 +19,7 @@ Discord API のモックとして動き、disact で作った Bot をブラウ�
    BOT_URL=http://localhost:8787/ pnpm run dev
    ```
 
-   起動すると、Bot に設定する環境変数が表示されます。署名用の鍵は `.disact-simulator/key.pem` に、登録されたコマンドは `.disact-simulator/commands.json` に保存し、次回以降も同じものを使います。
+   起動すると、Bot に設定する環境変数が表示されます。署名用の鍵は `.disact-simulator/key.pem` に、登録されたコマンドと遅延の設定は `.disact-simulator/` の `commands.json`・`latency.json` に保存し、次回以降も同じものを使います。
 
    シミュレータは Vite のプラグインとして動くので、UI のビルドを確かめたいときは `pnpm run build` のあとに `pnpm run preview` で同じように起動できます。
 

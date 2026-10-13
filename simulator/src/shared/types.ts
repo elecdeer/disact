@@ -1,4 +1,5 @@
 // シミュレータのサーバーとブラウザの UI でやり取りするデータの型
+import type { SimLatency } from "./action.ts";
 
 /** シミュレータ上のユーザー */
 export interface SimUser {
@@ -78,6 +79,8 @@ export interface SimLogEntry {
   readonly status: number | undefined;
   /** Bot が応答するまでにかかった時間 */
   readonly durationMs: number | undefined;
+  /** シミュレータが入れた遅延（interaction の配送か API の応答） */
+  readonly delayMs: number;
   /** 失敗を表す記録か（4xx・5xx の応答、送信の失敗、未対応の API など） */
   readonly error: boolean;
 }
@@ -104,6 +107,8 @@ export interface SimState {
   /** ユーザー ID ごとの、表示中の modal */
   readonly modals: Readonly<Record<string, SimModal>>;
   readonly logs: readonly SimLogEntry[];
+  /** 本物の Discord のような遅延の設定 */
+  readonly latency: SimLatency;
   /** ログに残っている interaction（ID ごと） */
   readonly interactions: Readonly<Record<string, SimInteraction>>;
 }
@@ -137,4 +142,4 @@ export type CustomIdInspection = {
   | { readonly kind: "other" }
 );
 
-export type { SimAction, SimModalValue } from "./action.ts";
+export type { SimAction, SimDelayRange, SimLatency, SimModalValue } from "./action.ts";

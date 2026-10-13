@@ -15,6 +15,7 @@ const STATE: SimState = {
   modals: {},
   logs: [],
   interactions: {},
+  latency: { interaction: { min: 0, max: 0 }, api: { min: 0, max: 0 } },
 };
 
 /**

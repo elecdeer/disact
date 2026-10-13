@@ -65,6 +65,14 @@ const LogEntryView = (props: {
         <span className={`min-w-0 flex-1 truncate ${entry.error ? "text-[#ff9a9c]" : ""}`}>
           {entry.summary}
         </span>
+        {entry.delayMs === 0 ? null : (
+          <span
+            className="shrink-0 rounded-sm bg-[#f0b232]/20 px-1 font-mono text-[10px] text-[#f0b232]"
+            title="シミュレータが入れた遅延"
+          >
+            +{entry.delayMs}ms
+          </span>
+        )}
         {entry.durationMs === undefined ? null : (
           <span className="shrink-0 font-mono text-[10px] text-muted">{entry.durationMs}ms</span>
         )}
