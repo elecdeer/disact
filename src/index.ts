@@ -174,3 +174,4 @@ export {
   PagedSelect,
   type PagedSelectProps,
 } from "./ui/paged-select.tsx";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./core/boundary.ts";

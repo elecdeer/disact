@@ -56,6 +56,10 @@ custom_id → instanceId / path / event を取り出す
 - スケジューラは持たない。handler の Promise が settle するまでを1つのトランザクションとし、その間の setState は batch する
 - render 中の setState は dirty フラグを立て、ツリー全体を収束するまで描画し直す（回数に上限を設け、超えたらエラー）
 - Context（`createContext` / `useContext`）を v1 に含める
+- `<ErrorBoundary fallback onError>` で、子の描画中の例外（async コンポーネントの失敗を含む）を捕まえて fallback を描画する
+  - handler の中の例外や、描画結果の検証のエラーは対象外（React と同じ）
+  - 子は `$content`、fallback は `$fallback` という別の位置として描画し、失敗した子の state は保存しない
+  - 兄弟の並列描画は、すべての完了を待ってから最初の例外を投げる（失敗後も兄弟の描画が続いて state が残るのを防ぐため）
 - 開発時のチェックは `createDisact({ dev: true })` で切り替える（Workers には `NODE_ENV` が無いため）
 
 ## インタラクション
@@ -111,7 +115,6 @@ custom_id → instanceId / path / event を取り出す
 ## 後回しにしたもの
 
 - Suspense（締め切りとの競争、fallback、PATCH での差し替え、version による上書き防止）
-- ErrorBoundary
 - リクエスト単位の `cache()`
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み

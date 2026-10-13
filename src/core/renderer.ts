@@ -5,6 +5,7 @@ import {
   isStaticChildren,
   type Key,
 } from "./element.ts";
+import { isErrorBoundary } from "./boundary.ts";
 import { DisactError, formatPath } from "./errors.ts";
 import { callComponent, type ContextValues, type Fiber, getProviderContext } from "./hooks.ts";
 import { getHostDefinition, type NodePath, type RenderedNode } from "./host.ts";
@@ -142,7 +143,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     }
     const list: readonly unknown[] = children;
     checkKeys(list, path, dynamic || !isStaticChildren(list), options);
-    const parts = await Promise.all(
+    const parts = await settleAll(
       list.map((child, index) => renderItem(child, path, prefix, index, contexts)),
     );
     return parts.flat();
@@ -177,6 +178,40 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   };
 
   /**
+   * ErrorBoundary を描画する。子の描画で例外が起きたら fallback を描画する。
+   * 子と fallback は別の位置として描画し、state が混ざらないようにする。
+   */
+  const renderBoundary = async (
+    element: DisactElement,
+    path: NodePath,
+    contexts: ContextValues,
+  ): Promise<RenderedNode[]> => {
+    const contentPath: NodePath = [...path, { name: "$content", id: "$content" }];
+    try {
+      return await renderList(propOf(element, "children"), contentPath, "", contexts, false);
+    } catch (error) {
+      // 失敗した子は描画しなかったものとして扱い、その state は保存しない
+      const prefix = contentPath.map((segment) => segment.id).join("/");
+      for (const key of visited) {
+        if (key === prefix || key.startsWith(`${prefix}/`)) visited.delete(key);
+      }
+      const onError = propOf(element, "onError");
+      if (typeof onError === "function") onError(error);
+      const fallback = propOf(element, "fallback");
+      // fallback は ErrorBoundaryProps の型で、要素か例外を受け取る関数に限られている
+      const node =
+        typeof fallback === "function" ? (fallback as (e: unknown) => unknown)(error) : fallback;
+      return renderList(
+        node,
+        [...path, { name: "$fallback", id: "$fallback" }],
+        "",
+        contexts,
+        false,
+      );
+    }
+  };
+
+  /**
    * 要素を描画する。
    */
   const renderElement = async (
@@ -187,7 +222,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     const definition = getHostDefinition(element.type);
     if (definition !== undefined) {
       const slotNames = definition.slots ?? [];
-      const [children, ...slotTrees] = await Promise.all([
+      const [children, ...slotTrees] = await settleAll([
         renderList(propOf(element, "children"), path, "", contexts, false),
         ...slotNames.map((name) =>
           renderList(
@@ -202,6 +237,8 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       const slots = Object.fromEntries(slotNames.map((name, i) => [name, slotTrees[i] ?? []]));
       return [{ kind: "host", definition, props: element.props, children, slots, path }];
     }
+
+    if (isErrorBoundary(element.type)) return renderBoundary(element, path, contexts);
 
     const fiber = fiberFor(path, element.type, contexts);
     const hookCountBefore = fiber.slots.length;
@@ -287,6 +324,18 @@ const checkKeys = (
       `${location}配列で描画する要素には key を指定してください。key が無いと、要素の増減で別の要素の state や handler と取り違えるおそれがあります`,
     );
   }
+};
+
+/**
+ * すべての Promise の完了を待ってから、結果を返す。失敗したものがあれば最初の例外を投げる。
+ * Promise.all は最初の失敗ですぐに返るが、それだと ErrorBoundary で fallback に切り替えた後も
+ * 兄弟の描画が続き、表示しない子の state が残ってしまうため、すべての完了を待つ。
+ */
+const settleAll = async <T>(promises: readonly Promise<T>[]): Promise<T[]> => {
+  const results = await Promise.allSettled(promises);
+  const rejected = results.find((result) => result.status === "rejected");
+  if (rejected !== undefined) throw rejected.reason;
+  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 };
 
 /**
