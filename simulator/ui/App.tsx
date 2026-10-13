@@ -6,6 +6,7 @@ import { LatencySettings } from "./LatencySettings.tsx";
 import { LogPanel } from "./LogPanel.tsx";
 import { Markdown } from "./markdown.tsx";
 import { ModalDialog } from "./ModalDialog.tsx";
+import { LoadingDots, PendingProvider } from "./pending.tsx";
 import {
   isBoolean,
   isNumber,
@@ -86,6 +87,22 @@ const MessageView = (props: {
   const invoker = state.users.find((user) => user.id === message.interaction?.userId);
   const failure = message.failures[userId];
   const flashing = useFlash(message.editedAt);
+  // 操作している本人の画面でだけ、応答を待っている部品を読み込み中にする
+  const pending = useMemo(
+    () =>
+      new Set(
+        Object.values(state.interactions).flatMap((interaction) =>
+          interaction.pending &&
+          interaction.kind === "component" &&
+          interaction.userId === userId &&
+          interaction.messageIds.includes(message.id) &&
+          interaction.customId !== undefined
+            ? [interaction.customId]
+            : [],
+        ),
+      ),
+    [state.interactions, userId, message.id],
+  );
   return (
     <div
       className={`group relative -mx-4 px-4 py-1 transition-colors duration-700 ${flashing ? "bg-[#f0b232]/15" : props.highlighted ? "bg-primary/15" : message.ephemeralTo === undefined ? "hover:bg-black/5" : "bg-primary/5 hover:bg-primary/10"}`}
@@ -133,24 +150,26 @@ const MessageView = (props: {
           {message.content === undefined || message.content === "" ? null : (
             <Markdown source={message.content} state={state} />
           )}
-          {message.components.map((component, index) => (
-            <ComponentView
-              // メッセージの更新で中身が変わったら作り直すよう、内容も key に含める
-              key={`${index}-${JSON.stringify(component).length}`}
-              component={component}
-              state={state}
-              interact={(customId, componentType, values) =>
-                post({
-                  kind: "component",
-                  userId,
-                  messageId: message.id,
-                  customId,
-                  componentType,
-                  values: values === undefined ? undefined : [...values],
-                })
-              }
-            />
-          ))}
+          <PendingProvider value={pending}>
+            {message.components.map((component, index) => (
+              <ComponentView
+                // メッセージの更新で中身が変わったら作り直すよう、内容も key に含める
+                key={`${index}-${JSON.stringify(component).length}`}
+                component={component}
+                state={state}
+                interact={(customId, componentType, values) =>
+                  post({
+                    kind: "component",
+                    userId,
+                    messageId: message.id,
+                    customId,
+                    componentType,
+                    values: values === undefined ? undefined : [...values],
+                  })
+                }
+              />
+            ))}
+          </PendingProvider>
           {failure === undefined ? null : (
             <div className="mt-1 text-sm">
               <span className="text-danger">
@@ -170,6 +189,27 @@ const MessageView = (props: {
     </div>
   );
 };
+
+/**
+ * 送ったコマンドの、Bot の応答を待っている間の表示。Discord の「コマンドを送信中」にあたる。
+ */
+const PendingCommand = (props: { label: string; userName: string }): ReactNode => (
+  <div className="-mx-4 px-4 py-1 opacity-70">
+    <div className="mb-0.5 text-xs text-muted">
+      ↱ <span className="text-fg">{props.userName}</span> が{" "}
+      <span className="font-medium text-[#c9cdfb]">{props.label}</span> を使用しました
+    </div>
+    <div className="flex gap-4">
+      <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/60 text-lg">
+        🤖
+      </div>
+      <div className="flex items-center gap-2 text-sm text-muted">
+        <LoadingDots />
+        コマンドを送信しています…
+      </div>
+    </div>
+  </div>
+);
 
 /**
  * スラッシュコマンドの入力欄。
@@ -401,12 +441,15 @@ export const App = (): ReactNode => {
     [state, channelId, userId],
   );
 
-  // 新しいメッセージが届いたら、一番下までスクロールする
+  const pendingCount = Object.values(state?.interactions ?? {}).filter(
+    (interaction) => interaction.pending && interaction.kind === "command",
+  ).length;
+  // 新しいメッセージや送信中のコマンドが増えたら、一番下までスクロールする
   const messagesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = messagesRef.current;
     if (element !== null) element.scrollTop = element.scrollHeight;
-  }, [visible.length]);
+  }, [visible.length, pendingCount]);
 
   if (state === undefined) return <div className="p-8">シミュレータに接続しています…</div>;
   const modal = state.modals[userId];
@@ -415,6 +458,13 @@ export const App = (): ReactNode => {
   const filter = state.messages.some((message) => message.id === messageFilter)
     ? messageFilter
     : undefined;
+  const pendingCommands = Object.values(state.interactions).filter(
+    (interaction) =>
+      interaction.pending &&
+      interaction.kind === "command" &&
+      interaction.userId === userId &&
+      interaction.channelId === channelId,
+  );
   const width = clamp(panelWidth, PANEL_WIDTH);
   const height = clamp(panelHeight, PANEL_HEIGHT);
   const gridStyle: CSSProperties = !panelVisible
@@ -503,6 +553,13 @@ export const App = (): ReactNode => {
                 userId={userId}
                 highlighted={message.id === filter}
                 onShowLogs={() => showLogsFor(message.id)}
+              />
+            ))}
+            {pendingCommands.map((interaction) => (
+              <PendingCommand
+                key={interaction.id}
+                label={interaction.label}
+                userName={state.users.find((user) => user.id === userId)?.globalName ?? "?"}
               />
             ))}
           </div>

@@ -20,8 +20,12 @@ const entry = (id: number, interactionId?: string, error = false): SimLogEntry =
 
 const interaction = (id: string, messageIds: string[]): SimInteraction => ({
   id,
+  kind: "component",
   label: id,
   userId: "1",
+  channelId: "1",
+  customId: undefined,
+  pending: false,
   messageIds,
 });
 

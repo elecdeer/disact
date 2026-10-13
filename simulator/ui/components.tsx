@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { SimState } from "../src/shared/types.ts";
 import { useInspect } from "./inspector.tsx";
+import { LoadingDots, usePending } from "./pending.tsx";
 import { SelectMenu, type SelectMenuOption } from "./SelectMenu.tsx";
 import { Markdown } from "./markdown.tsx";
 
@@ -111,8 +112,10 @@ const Select = (props: { component: Json; state: SimState; interact: Interact })
   ];
   const customId = str(component.custom_id) ?? "";
   const onContextMenu = useInspectOnContextMenu(customId);
+  const pending = usePending(customId);
   return (
     <SelectMenu
+      pending={pending}
       options={options}
       placeholder={str(component.placeholder) ?? "選択してください"}
       minValues={typeof component.min_values === "number" ? component.min_values : 1}
@@ -135,6 +138,7 @@ const Button = (props: { component: Json; interact: Interact }): ReactNode => {
   const label = `${emojiOf(component.emoji)} ${str(component.label) ?? ""}`.trim();
   const customId = str(component.custom_id);
   const onContextMenu = useInspectOnContextMenu(customId);
+  const pending = usePending(customId);
   if (style === 5) {
     return (
       <a
@@ -150,13 +154,16 @@ const Button = (props: { component: Json; interact: Interact }): ReactNode => {
   return (
     <button
       type="button"
-      className={buttonClass(BUTTON_STYLES[style] ?? "secondary")}
-      disabled={component.disabled === true}
+      className={`${buttonClass(BUTTON_STYLES[style] ?? "secondary")} relative`}
+      disabled={component.disabled === true || pending}
+      aria-busy={pending}
       title="右クリックで custom_id を解読"
       onContextMenu={onContextMenu}
       onClick={() => props.interact(customId ?? "", 2)}
     >
-      {label}
+      {/* 待っている間もボタンの幅が変わらないよう、ラベルは見えなくするだけにする */}
+      <span className={pending ? "invisible" : undefined}>{label}</span>
+      {pending ? <LoadingDots className="absolute inset-0 justify-center" /> : null}
     </button>
   );
 };

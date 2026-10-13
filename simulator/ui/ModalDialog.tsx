@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useState } from "react";
 import type { SimModal, SimModalValue, SimState } from "../src/shared/types.ts";
 import { buttonClass } from "./components.tsx";
 import { useInspect } from "./inspector.tsx";
+import { LoadingDots } from "./pending.tsx";
 import { Markdown } from "./markdown.tsx";
 
 type Json = Record<string, unknown>;
@@ -168,6 +169,8 @@ export const ModalDialog = (props: {
   backdropStyle?: CSSProperties;
 }): ReactNode => {
   const inspect = useInspect();
+  // 送信して Bot の応答を待っている間は、入力も操作もさせない（Discord と同じ）
+  const submitting = props.modal.submitting;
   const fields = props.modal.components
     .filter(isJson)
     .flatMap((row) =>
@@ -188,7 +191,7 @@ export const ModalDialog = (props: {
         className="flex max-h-[90vh] w-[440px] flex-col gap-3 overflow-y-auto rounded-lg bg-surface p-4 shadow-2xl"
         onSubmit={(event) => {
           event.preventDefault();
-          props.onSubmit(values);
+          if (!submitting) props.onSubmit(values);
         }}
       >
         <div className="flex items-start gap-2">
@@ -202,38 +205,51 @@ export const ModalDialog = (props: {
             custom_id
           </button>
         </div>
-        {props.modal.components.filter(isJson).map((row, index) => {
-          if (row.type === 10) {
-            return <Markdown key={index} source={str(row.content) ?? ""} state={props.state} />;
-          }
-          if (row.type !== 18 || !isJson(row.component)) return null;
-          const component = row.component;
-          const customId = str(component.custom_id) ?? "";
-          const required = component.required !== false && component.type !== 23;
-          return (
-            <div key={customId} className="flex flex-col gap-1">
-              <div className="text-xs font-bold uppercase">
-                {str(row.label)}
-                {required ? <span className="text-danger"> *</span> : null}
+        <fieldset disabled={submitting} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          {props.modal.components.filter(isJson).map((row, index) => {
+            if (row.type === 10) {
+              return <Markdown key={index} source={str(row.content) ?? ""} state={props.state} />;
+            }
+            if (row.type !== 18 || !isJson(row.component)) return null;
+            const component = row.component;
+            const customId = str(component.custom_id) ?? "";
+            const required = component.required !== false && component.type !== 23;
+            return (
+              <div key={customId} className="flex flex-col gap-1">
+                <div className="text-xs font-bold uppercase">
+                  {str(row.label)}
+                  {required ? <span className="text-danger"> *</span> : null}
+                </div>
+                {str(row.description) === undefined ? null : (
+                  <div className="text-xs text-muted">{str(row.description)}</div>
+                )}
+                <Field
+                  component={component}
+                  value={values[customId]}
+                  state={props.state}
+                  onChange={(value) => setValues((current) => ({ ...current, [customId]: value }))}
+                />
               </div>
-              {str(row.description) === undefined ? null : (
-                <div className="text-xs text-muted">{str(row.description)}</div>
-              )}
-              <Field
-                component={component}
-                value={values[customId]}
-                state={props.state}
-                onChange={(value) => setValues((current) => ({ ...current, [customId]: value }))}
-              />
-            </div>
-          );
-        })}
+            );
+          })}
+        </fieldset>
         <div className="flex justify-end gap-2">
-          <button type="button" className={buttonClass("secondary")} onClick={props.onClose}>
+          <button
+            type="button"
+            className={buttonClass("secondary")}
+            disabled={submitting}
+            onClick={props.onClose}
+          >
             キャンセル
           </button>
-          <button type="submit" className={buttonClass("primary")}>
-            送信
+          <button
+            type="submit"
+            className={`${buttonClass("primary")} relative`}
+            disabled={submitting}
+            aria-busy={submitting}
+          >
+            <span className={submitting ? "invisible" : undefined}>送信</span>
+            {submitting ? <LoadingDots className="absolute inset-0 justify-center" /> : null}
           </button>
         </div>
       </form>

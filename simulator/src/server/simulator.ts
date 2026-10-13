@@ -215,7 +215,23 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
    */
   const pruneInteractions = (): void => {
     const alive = new Set(logs.map((entry) => entry.interactionId));
-    interactions = Object.fromEntries(Object.entries(interactions).filter(([id]) => alive.has(id)));
+    // 応答を待っているものは、まだログが無くても（配送の遅延の途中でも）残す
+    interactions = Object.fromEntries(
+      Object.entries(interactions).filter(
+        ([id, interaction]) => interaction.pending || alive.has(id),
+      ),
+    );
+  };
+
+  /**
+   * Bot の最初の応答が返った（か失敗した）ことを記録する。
+   */
+  const settle = (token: string): void => {
+    const interaction = interactions[token];
+    if (interaction !== undefined) {
+      interactions = { ...interactions, [token]: { ...interaction, pending: false } };
+    }
+    pruneInteractions();
   };
 
   /**
@@ -343,6 +359,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     type: number,
     context: Omit<TokenContext, "originalMessageId">,
     label: string,
+    customId?: string,
   ) => {
     const token = `sim-${newId()}`;
     tokens.set(token, { ...context, originalMessageId: undefined });
@@ -350,8 +367,12 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       ...interactions,
       [token]: {
         id: token,
+        kind: context.kind,
         label,
         userId: context.userId,
+        channelId: context.channelId,
+        customId,
+        pending: true,
         messageIds: context.sourceMessageId === undefined ? [] : [context.sourceMessageId],
       },
     };
@@ -458,6 +479,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
             title: typeof data.title === "string" ? data.title : "",
             components: Array.isArray(data.components) ? data.components : [],
             sourceMessageId: context.sourceMessageId,
+            submitting: false,
           },
         };
         break;
@@ -509,6 +531,8 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     const body = JSON.stringify(interaction);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = sign(null, Buffer.from(timestamp + body), options.privateKey).toString("hex");
+    // 応答を待っている表示を、配送の遅延の間から出す
+    notify();
     // 本物の Discord でも、操作してから Bot に届くまでに時間がかかる
     const delay = pickDelay(latency.interaction, random);
     if (delay > 0) await sleep(delay);
@@ -551,6 +575,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       });
       reportFailure(token, reason);
     }
+    settle(token);
     notify();
   };
 
@@ -594,6 +619,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
             sourceMessageId: message.id,
           },
           label,
+          action.customId,
         );
         const values = action.values ?? [];
         const data =
@@ -611,8 +637,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       case "modal-submit": {
         const modal = modals[action.userId];
         if (modal === undefined) return;
-        const { [action.userId]: _, ...rest } = modals;
-        modals = rest;
+        // Discord と同じく、Bot の応答が返るまで modal を開いたままにする
+        modals = { ...modals, [action.userId]: { ...modal, submitting: true } };
+        notify();
         const source = messages.find((item) => item.id === modal.sourceMessageId);
         const label = `modal「${modal.title}」を送信`;
         const { token, body } = interactionBase(
@@ -636,6 +663,11 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
           },
           label,
         );
+        if (modals[action.userId]?.submitting === true) {
+          const { [action.userId]: _, ...rest } = modals;
+          modals = rest;
+          notify();
+        }
         return;
       }
       case "modal-close": {
@@ -651,7 +683,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         return;
       case "clear-logs":
         logs = [];
-        interactions = {};
+        pruneInteractions();
         notify();
         return;
       case "reset":

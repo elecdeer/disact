@@ -63,6 +63,8 @@ export interface SimModal {
   readonly components: readonly unknown[];
   /** modal を開いたボタンを含むメッセージ */
   readonly sourceMessageId: string | undefined;
+  /** 送信して Bot の応答を待っているか。Discord と同じく、応答が返るまで modal を閉じない */
+  readonly submitting: boolean;
 }
 
 /** Bot とのやり取りの記録 */
@@ -88,9 +90,18 @@ export interface SimLogEntry {
 /** UI からの 1 回の操作で Bot とやり取りした interaction */
 export interface SimInteraction {
   readonly id: string;
+  readonly kind: "command" | "component" | "modal";
   /** 操作の内容（"/counter" など） */
   readonly label: string;
   readonly userId: string;
+  readonly channelId: string;
+  /** 操作した部品の custom_id（部品の操作のとき） */
+  readonly customId: string | undefined;
+  /**
+   * Bot の最初の応答（defer を含む）を待っているか。
+   * Discord と同じく、待っている間は押した部品を読み込み中にし、コマンドは「送信中」と表示する
+   */
+  readonly pending: boolean;
   /** 操作した、または応答で作られた・編集されたメッセージ */
   readonly messageIds: readonly string[];
 }

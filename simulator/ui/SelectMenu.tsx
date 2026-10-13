@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { LoadingDots } from "./pending.tsx";
 
 /** セレクトメニューの選択肢 */
 export interface SelectMenuOption {
@@ -43,6 +44,8 @@ export const SelectMenu = (props: {
   minValues: number;
   maxValues: number;
   disabled: boolean;
+  /** Bot の応答を待っている間は、読み込み中にして操作させない */
+  pending: boolean;
   defaultValues: readonly string[];
   title?: string;
   onSelect: (values: readonly string[]) => void;
@@ -122,8 +125,9 @@ export const SelectMenu = (props: {
     <div ref={rootRef} className="relative my-1 w-full max-w-[400px]" title={props.title}>
       <button
         type="button"
-        className={`flex min-h-10 w-full items-center gap-2 rounded border bg-surface-darker px-3 py-2 text-left text-sm transition-colors ${open ? "border-primary" : "border-surface-darker hover:border-black"} ${props.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
-        disabled={props.disabled}
+        className={`flex min-h-10 w-full items-center gap-2 rounded border bg-surface-darker px-3 py-2 text-left text-sm transition-colors ${open ? "border-primary" : "border-surface-darker hover:border-black"} ${props.disabled ? "cursor-not-allowed opacity-50" : props.pending ? "cursor-wait" : "cursor-pointer"}`}
+        disabled={props.disabled || props.pending}
+        aria-busy={props.pending}
         aria-haspopup="listbox"
         aria-expanded={open}
         onContextMenu={props.onContextMenu}
@@ -153,7 +157,11 @@ export const SelectMenu = (props: {
             </span>
           )}
         </span>
-        <span className={`text-muted transition-transform ${open ? "rotate-180" : ""}`}>⌄</span>
+        {props.pending ? (
+          <LoadingDots className="text-muted" />
+        ) : (
+          <span className={`text-muted transition-transform ${open ? "rotate-180" : ""}`}>⌄</span>
+        )}
       </button>
       {open ? (
         <div

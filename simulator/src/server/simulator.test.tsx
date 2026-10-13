@@ -591,3 +591,88 @@ describe("遅延", () => {
     expect(slept).toStrictEqual([]);
   });
 });
+
+describe("応答を待っている間", () => {
+  test("Bot の最初の応答が返るまで、操作した部品の interaction を pending にする（ログを消しても残す）", async () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const gate = Promise.withResolvers<void>();
+    const simulator = createSimulator({
+      botUrl: "http://bot/interactions",
+      privateKey,
+      publicKeyHex: "",
+      fetch: async () => {
+        await gate.promise;
+        return Response.json({ type: 4, data: { content: "pong" } });
+      },
+    });
+    await simulator.handleDiscordApi("PUT", "/applications/1/commands", [
+      { name: "ping", description: "" },
+    ]);
+
+    const running = simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "ping",
+    });
+    await simulator.handleAction({ kind: "clear-logs" });
+    const during = Object.values(simulator.getState().interactions).map((interaction) => ({
+      kind: interaction.kind,
+      channelId: interaction.channelId,
+      pending: interaction.pending,
+    }));
+    gate.resolve();
+    await running;
+
+    expect({
+      during,
+      after: Object.values(simulator.getState().interactions).map((item) => item.pending),
+    }).toStrictEqual({
+      during: [{ kind: "command", channelId: CHANNEL, pending: true }],
+      after: [false],
+    });
+  });
+
+  test("modal は送信してから Bot の応答が返るまで、送信中として開いたままにする", async () => {
+    const Rename = defineModal<Record<string, never>, { name: string }>("rename", (_, fields) => (
+      <Modal title="名前を変更">
+        <fields.TextInput name="name" label="名前" />
+      </Modal>
+    ));
+    const Form = defineView("form", () => {
+      const modal = useModal(Rename, { onSubmit: () => {} });
+      return (
+        <ActionRow>
+          <Button onClick={() => modal.open({})}>開く</Button>
+        </ActionRow>
+      );
+    });
+    const { simulator } = setup({ form: Form });
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "form",
+    });
+    const [created] = simulator.getState().messages;
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "開く"),
+      componentType: 2,
+    });
+    const submitting: (boolean | undefined)[] = [];
+    const unsubscribe = simulator.subscribe((state) =>
+      submitting.push(state.modals[TESTER]?.submitting),
+    );
+
+    await simulator.handleAction({ kind: "modal-submit", userId: TESTER, values: { name: "a" } });
+    unsubscribe();
+
+    expect({ first: submitting[0], last: submitting.at(-1) }).toStrictEqual({
+      first: true,
+      last: undefined,
+    });
+  });
+});
