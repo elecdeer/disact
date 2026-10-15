@@ -90,6 +90,12 @@ export interface RenderMessageOptions {
   readonly onUpdate?: (message: SerializedMessage) => Promise<void>;
   /** onUpdate を呼ぶ処理を登録する（Workers の ExecutionContext.waitUntil など） */
   readonly waitUntil?: (promise: Promise<unknown>) => void;
+  /**
+   * 送ったメッセージの今の内容を取得する。storage: "inline" の view で onUpdate を呼ぶ前に使い、
+   * 別の操作で表示が変わっていたら、古い表示で上書きしないよう onUpdate を呼ばない。
+   * 省略時は確かめずに onUpdate を呼ぶ
+   */
+  readonly fetchCurrent?: () => Promise<{ readonly components?: readonly unknown[] }>;
 }
 
 export interface DispatchOptions {
@@ -310,10 +316,29 @@ export const createDisact = (options: DisactOptions): Disact => {
     const prepared = prepare(view, snapshot, info);
     const { renderer, root, modals } = prepared;
 
+    let lastTree: RenderedNode[] = [];
+    /** 最後に送ったメッセージ */
+    let lastSent: SerializedMessage | undefined;
+    /** 最後に送ったメッセージに中身が入っている Suspense */
+    let shown: ReadonlySet<PendingSuspense> = new Set();
+
+    /**
+     * 描画結果をメッセージにして送る。
+     */
+    const send = async (
+      tree: readonly RenderedNode[],
+      payload: CustomIdData["payload"],
+    ): Promise<void> => {
+      const message = toMessage(view, tree, payload);
+      // シリアライズと同期的に記録する（その後にできた中身は、まだ送っていないものとして扱う）
+      shown = settledSuspenses(renderer);
+      await responder.update(message);
+      lastSent = message;
+    };
+
     /**
      * 現在の state を保存する。競合したら競合を応答して undefined を返す。
      */
-    let lastTree: RenderedNode[] = [];
     const save = async (): Promise<
       { tree: RenderedNode[]; payload: CustomIdData["payload"] } | undefined
     > => {
@@ -339,22 +364,35 @@ export const createDisact = (options: DisactOptions): Disact => {
       commit: async () => {
         const saved = await save();
         if (saved === undefined) return false;
-        await responder.update(toMessage(view, saved.tree, saved.payload));
+        await send(saved.tree, saved.payload);
         return true;
       },
       stream: () =>
-        streamPending(renderer, options.onError, async () => {
-          const result = await persist(
-            view,
-            { props: snapshot.props, state: renderer.snapshot() },
-            persistence,
-          );
-          // ほかの操作で新しい表示に変わっているので、古い表示で上書きしない
-          if (result.kind === "conflict") return false;
-          persistence = result.persistence;
-          await responder.update(toMessage(view, lastTree, result.payload));
-          return true;
-        }),
+        streamPending(
+          renderer,
+          options.onError,
+          () => shown,
+          async () => {
+            // inline の view は保存の競合で検出できないので、今のメッセージと比べる
+            if (
+              view.storage === "inline" &&
+              lastSent !== undefined &&
+              !(await isUnchanged(lastSent, responder.original))
+            ) {
+              return false;
+            }
+            const result = await persist(
+              view,
+              { props: snapshot.props, state: renderer.snapshot() },
+              persistence,
+            );
+            // ほかの操作で新しい表示に変わっているので、古い表示で上書きしない
+            if (result.kind === "conflict") return false;
+            persistence = result.persistence;
+            await send(lastTree, result.payload);
+            return true;
+          },
+        ),
       openModal: async (id) => {
         // modal は最初の応答でしか開けない。応答済みなら state を保存せずに失敗させる
         if (responder.responded()) {
@@ -509,7 +547,7 @@ export const createDisact = (options: DisactOptions): Disact => {
         snapshot,
         interactionInfo(renderOptions.interaction),
       );
-      const { onUpdate } = renderOptions;
+      const { onUpdate, fetchCurrent } = renderOptions;
       // onUpdate が無ければ、間に合わなかった中身を後から送れないので、中身ができるまで待つ
       const tree = await renderer.render(
         root,
@@ -525,21 +563,41 @@ export const createDisact = (options: DisactOptions): Disact => {
         throw new DisactError("state の保存が競合しました", []);
       }
       let persistence = result.persistence;
+      const message = toMessage(registered, tree, result.payload);
+      // シリアライズと同期的に記録する（その後にできた中身は、まだ送っていないものとして扱う）
+      let shown = settledSuspenses(renderer);
       if (onUpdate !== undefined && renderer.pending().length > 0) {
-        const streaming = streamPending(renderer, options.onError, async () => {
-          const next = await persist(
-            registered,
-            { props: snapshot.props, state: renderer.snapshot() },
-            persistence,
-          );
-          if (next.kind === "conflict") return false;
-          persistence = next.persistence;
-          await onUpdate(toMessage(registered, tree, next.payload));
-          return true;
-        }).catch((error: unknown) => options.onError?.(error));
+        let lastSent = message;
+        const streaming = streamPending(
+          renderer,
+          options.onError,
+          () => shown,
+          async () => {
+            // inline の view は保存の競合で検出できないので、今のメッセージと比べる
+            if (
+              registered.storage === "inline" &&
+              fetchCurrent !== undefined &&
+              !(await isUnchanged(lastSent, fetchCurrent))
+            ) {
+              return false;
+            }
+            const next = await persist(
+              registered,
+              { props: snapshot.props, state: renderer.snapshot() },
+              persistence,
+            );
+            if (next.kind === "conflict") return false;
+            persistence = next.persistence;
+            const updated = toMessage(registered, tree, next.payload);
+            shown = settledSuspenses(renderer);
+            await onUpdate(updated);
+            lastSent = updated;
+            return true;
+          },
+        ).catch((error: unknown) => options.onError?.(error));
         renderOptions.waitUntil?.(streaming);
       }
-      return toMessage(registered, tree, result.payload);
+      return message;
     },
 
     dispatchComponent: async (interaction, dispatchOptions = {}) => {
@@ -586,17 +644,55 @@ const ephemeralResponse = (content: string): APIInteractionResponse => ({
 const modalHandlerId = (id: string): string => shortId(`${id}#modal`);
 
 /**
+ * 中身の描画が終わっている Suspense を集める。
+ */
+const settledSuspenses = (renderer: Renderer): ReadonlySet<PendingSuspense> =>
+  new Set(renderer.pending().filter((pending) => pending.status().kind === "done"));
+
+/**
+ * 送ったメッセージの custom_id を集める。順序は比べないので並べ替える。
+ */
+const customIdsOf = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.flatMap(customIdsOf).sort();
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value)
+    .flatMap(([key, child]) =>
+      key === "custom_id" && typeof child === "string" ? [child] : customIdsOf(child),
+    )
+    .sort();
+};
+
+/**
+ * 最後に送ったメッセージが、別の操作で変わっていないか確かめる。
+ * components の JSON は Discord が id などを補うので、custom_id（state を含む）だけを比べる。
+ */
+const isUnchanged = async (
+  sent: SerializedMessage,
+  fetchCurrent: () => Promise<{ readonly components?: readonly unknown[] }>,
+): Promise<boolean> => {
+  const sentIds = customIdsOf(sent.components);
+  // 操作できる部品が無ければ、ほかの操作で変わることは無いので取得しない
+  if (sentIds.length === 0) return true;
+  const current = await fetchCurrent();
+  const currentIds = customIdsOf(current.components ?? []);
+  return (
+    currentIds.length === sentIds.length && currentIds.every((id, index) => id === sentIds[index])
+  );
+};
+
+/**
  * 期限に間に合わなかった Suspense の中身ができしだい、publish で送る。
  * 中身が 1 つできたら少し待ち、その間にできたものとまとめて送る。publish が false を返したらやめる。
+ * 送ったメッセージに中身が入っているもの（shown）は送らない。publish は送るときに shown を更新する。
  * 中身の描画に失敗したものは onError に渡し、fallback のままにする。
  */
 const streamPending = async (
   renderer: Renderer,
   onError: ((error: unknown) => void) | undefined,
+  shown: () => ReadonlySet<PendingSuspense>,
   publish: () => Promise<boolean>,
 ): Promise<void> => {
   const reported = new Set<PendingSuspense>();
-  const published = new Set<PendingSuspense>();
   for (;;) {
     const all = renderer.pending();
     for (const pending of all) {
@@ -608,7 +704,7 @@ const streamPending = async (
     }
     // 中身ができたがまだ送っていないもの。応答から stream を始めるまでの間にできたものも含む
     const ready = all.filter(
-      (pending) => pending.status().kind === "done" && !published.has(pending),
+      (pending) => pending.status().kind === "done" && !shown().has(pending),
     );
     if (ready.length === 0) {
       const waiting = all.filter((pending) => pending.status().kind === "pending");
@@ -617,7 +713,6 @@ const streamPending = async (
       await new Promise((resolve) => setTimeout(resolve, STREAM_WINDOW_MS));
       continue;
     }
-    for (const pending of ready) published.add(pending);
     if (!(await publish())) return;
   }
 };

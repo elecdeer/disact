@@ -91,6 +91,7 @@ export const createInteractionHandler = (
           // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
           deadline,
           onUpdate: (updated) => webhook.editOriginal(updateData(updated)),
+          fetchCurrent: () => webhook.getOriginal(),
           waitUntil,
         });
         const flags =

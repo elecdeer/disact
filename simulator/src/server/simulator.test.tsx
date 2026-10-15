@@ -252,6 +252,42 @@ describe("シミュレータと disact の Bot", () => {
     });
   });
 
+  test("ボタンのある view の差し替えでは、元のメッセージを取得して変わっていないか確かめる", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Report = defineView("report", () => {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <Suspense timeout={0} fallback={<TextDisplay>集計中</TextDisplay>}>
+            <Slow />
+          </Suspense>
+          <ActionRow>
+            <Button onClick={() => setCount((c) => c + 1)}>{`更新 ${count}`}</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { simulator, tasks } = setup({ report: Report });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "report",
+    });
+    gate.resolve();
+    await tasks.drain();
+
+    expect({
+      after: textsOf(simulator.getState().messages[0]),
+      fetched: simulator.getState().logs.some((log) => log.summary === "元のメッセージを取得"),
+    }).toStrictEqual({ after: ["結果"], fetched: true });
+  });
+
   test("Bot とのやり取りを記録する", async () => {
     const { simulator } = setup({ counter: Counter });
 

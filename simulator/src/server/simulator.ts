@@ -800,6 +800,31 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
           interactionId: token,
         };
       }
+      if (original && method === "GET") {
+        const message =
+          context === undefined
+            ? undefined
+            : messages.find((candidate) => candidate.id === context.originalMessageId);
+        return {
+          response:
+            context === undefined
+              ? unknownWebhook
+              : message === undefined
+                ? { status: 404, body: { message: "Unknown Message", code: 10008 } }
+                : {
+                    status: 200,
+                    body: {
+                      id: message.id,
+                      channel_id: message.channelId,
+                      flags: message.flags,
+                      content: message.content ?? "",
+                      components: message.components,
+                    },
+                  },
+          summary: "元のメッセージを取得",
+          interactionId: token,
+        };
+      }
       if (original && method === "DELETE") {
         if (context !== undefined) {
           messages = messages.filter((message) => message.id !== context.originalMessageId);

@@ -1,9 +1,11 @@
-import { describe, expect, test, vi } from "vite-plus/test";
+import type { APIInteractionResponse } from "discord-api-types/v10";
+import { assert, describe, expect, test, vi } from "vite-plus/test";
 import { ActionRow, Button, Suspense, TextDisplay, useState } from "../index.ts";
 import type { DisactNode } from "../core/element.ts";
 import { createComponentInteraction } from "../testing/index.ts";
-import { createDisact } from "./app.ts";
+import { createDisact, type Disact } from "./app.ts";
 import { createBackgroundTasks } from "./background.ts";
+import { createMemoryStateStore, type StateStore } from "./store.ts";
 import { defineView } from "./view.ts";
 
 /**
@@ -14,15 +16,50 @@ const textsOf = (data: unknown): string[] =>
 
 /**
  * webhook への送信を記録する fetch を作る。
+ * 元のメッセージの取得には、最後に表示したメッセージ（応答か編集の内容）を返す。
  */
 const createRecordingFetch = () => {
   const bodies: unknown[] = [];
+  let gets = 0;
+  let original: unknown = { components: [] };
   const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    bodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : undefined);
+    if ((init?.method ?? "GET") === "GET") {
+      gets += 1;
+      return Response.json(original);
+    }
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    bodies.push(body);
+    if (init?.method === "PATCH") original = body;
     return new Response(null, { status: 204 });
   });
-  return { fetch: fetchMock, bodies };
+  return {
+    fetch: fetchMock,
+    bodies,
+    /** 元のメッセージを取得した回数 */
+    gets: () => gets,
+    /** 元のメッセージを、最初の応答で表示した内容にする */
+    show: (message: unknown) => {
+      original = message;
+    },
+  };
 };
+
+/**
+ * 最初の応答で表示が変わったら、Discord と同じく元のメッセージに反映するよう app を包む。
+ */
+const trackResponses = (app: Disact, rest: ReturnType<typeof createRecordingFetch>): Disact => ({
+  ...app,
+  renderMessage: async (view, props, options) => {
+    const message = await app.renderMessage(view, props, options);
+    rest.show(message);
+    return message;
+  },
+  dispatchComponent: async (interaction, options) => {
+    const response = await app.dispatchComponent(interaction, options);
+    if (response?.type === 7) rest.show(response.data);
+    return response;
+  },
+});
 
 /**
  * 読み込みに時間がかかる部分を Suspense で包んだ view を作る。
@@ -63,8 +100,12 @@ const setup = (options: { readonly slowInitially?: boolean } = {}) => {
       </>
     );
   });
-  const { fetch, bodies } = createRecordingFetch();
-  const app = createDisact({ views: [Report], rest: { fetch }, deferAfterMs, onError });
+  const rest = createRecordingFetch();
+  const { fetch, bodies } = rest;
+  const app = trackResponses(
+    createDisact({ views: [Report], rest: { fetch }, deferAfterMs, onError }),
+    rest,
+  );
   return {
     app,
     Report,
@@ -208,6 +249,63 @@ describe("Suspense と renderMessage", () => {
     }).toStrictEqual({ initial: ["集計 0", "集計中"], updates: [["集計 0", "結果 0"]] });
   });
 
+  test("inline の view で、送ったメッセージが別の操作で変わっていたら onUpdate を呼ばない", async () => {
+    const { app, Report, gate } = setup({ slowInitially: true });
+    const onUpdate = vi.fn(async (_message: unknown) => {});
+    const tasks = createBackgroundTasks();
+    let current: unknown;
+
+    const message = await app.renderMessage(
+      Report,
+      {},
+      {
+        deadline: Date.now(),
+        onUpdate,
+        waitUntil: tasks.waitUntil,
+        fetchCurrent: async () => ({ components: [current] }),
+      },
+    );
+    // 別の操作で、ボタンの custom_id（state）が変わった
+    current = { type: 2, custom_id: "changed" };
+    gate.resolve();
+    await tasks.drain();
+
+    expect({ initial: textsOf(message), updates: onUpdate.mock.calls.length }).toStrictEqual({
+      initial: ["集計 0", "集計中"],
+      updates: 0,
+    });
+  });
+
+  test("操作できる部品の無い view では、今のメッセージを取得せずに onUpdate を呼ぶ", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Plain = defineView("plain", () => (
+      <Suspense fallback={<TextDisplay>集計中</TextDisplay>}>
+        <Slow />
+      </Suspense>
+    ));
+    const app = createDisact({ views: [Plain] });
+    const onUpdate = vi.fn(async (_message: unknown) => {});
+    const fetchCurrent = vi.fn(async () => ({ components: [] }));
+    const tasks = createBackgroundTasks();
+
+    await app.renderMessage(
+      Plain,
+      {},
+      { deadline: Date.now(), onUpdate, waitUntil: tasks.waitUntil, fetchCurrent },
+    );
+    gate.resolve();
+    await tasks.drain();
+
+    expect({
+      updates: onUpdate.mock.calls.map(([updated]) => textsOf(updated)),
+      fetched: fetchCurrent.mock.calls.length,
+    }).toStrictEqual({ updates: [["結果"]], fetched: 0 });
+  });
+
   test("onUpdate が無ければ中身ができるまで待つ", async () => {
     const { app, Report, gate } = setup({ slowInitially: true });
 
@@ -216,4 +314,262 @@ describe("Suspense と renderMessage", () => {
 
     expect(textsOf(await rendering)).toStrictEqual(["集計 0", "結果 0"]);
   });
+});
+
+/**
+ * id ごとに描画の完了を制御できる、読み込みに時間がかかるコンポーネントを作る。
+ */
+const createLoader = () => {
+  const gates = new Map<string, PromiseWithResolvers<void>>();
+  const gateOf = (id: string): PromiseWithResolvers<void> => {
+    const existing = gates.get(id);
+    if (existing !== undefined) return existing;
+    const created = Promise.withResolvers<void>();
+    gates.set(id, created);
+    return created;
+  };
+  const Load = async (props: { id: string; onAction: () => void }): Promise<DisactNode> => {
+    await gateOf(props.id).promise;
+    return (
+      <>
+        <TextDisplay>{props.id}</TextDisplay>
+        <ActionRow>
+          <Button onClick={props.onAction}>{`${props.id} の操作`}</Button>
+        </ActionRow>
+      </>
+    );
+  };
+  return {
+    Load,
+    /** 中身の描画を終わらせる */
+    release: (...ids: string[]) => {
+      for (const id of ids) gateOf(id).resolve();
+    },
+    /** 中身の描画を失敗させる */
+    fail: (id: string, error: Error) => gateOf(id).reject(error),
+    /** 次の描画から、中身が終わらないようにする */
+    hold: (id: string) => {
+      gates.set(id, Promise.withResolvers<void>());
+    },
+  };
+};
+
+/**
+ * 2 つの Suspense を持つ view を作る。中身の id は `a{count}` と `b{count}` になる。
+ */
+const setupDashboard = (
+  options: {
+    readonly storage?: "inline" | "store";
+    readonly store?: StateStore;
+  } = {},
+) => {
+  const loader = createLoader();
+  const { Load } = loader;
+  // 初回の描画はすぐ終わる
+  loader.release("a0", "b0");
+  const Dashboard = defineView({ name: "dashboard", storage: options.storage ?? "inline" }, () => {
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <TextDisplay>{`count ${count}`}</TextDisplay>
+        <Suspense
+          fallback={
+            <>
+              <TextDisplay>a 読み込み中</TextDisplay>
+              <ActionRow>
+                <Button onClick={() => setCount(-1)}>やめる</Button>
+              </ActionRow>
+            </>
+          }
+        >
+          <Load id={`a${count}`} onAction={() => setCount((c) => c + 10)} />
+        </Suspense>
+        <Suspense fallback={<TextDisplay>b 読み込み中</TextDisplay>}>
+          <Load id={`b${count}`} onAction={() => setCount((c) => c + 10)} />
+        </Suspense>
+        <ActionRow>
+          <Button onClick={() => setCount((c) => c + 1)}>更新</Button>
+        </ActionRow>
+      </>
+    );
+  });
+  const rest = createRecordingFetch();
+  const { fetch, bodies, gets } = rest;
+  const onError = vi.fn();
+  const app = trackResponses(
+    createDisact({
+      views: [Dashboard],
+      store: options.store ?? createMemoryStateStore(),
+      rest: { fetch },
+      deferAfterMs: 600,
+      onError,
+    }),
+    rest,
+  );
+  return { app, Dashboard, loader, bodies, gets, onError };
+};
+
+/**
+ * ラベルが一致するボタンを押す interaction を作る。
+ */
+const press = (message: unknown, label: string) =>
+  createComponentInteraction({
+    customId: customIdOf(message, label),
+    componentType: 2,
+    // 応答のメッセージをそのまま次の操作の元のメッセージとして使う
+    message: message as Parameters<typeof createComponentInteraction>[0]["message"],
+  });
+
+/**
+ * 応答から、更新後のメッセージを取り出す。
+ */
+const messageOf = (response: APIInteractionResponse | undefined) => {
+  assert(response?.type === 7 && response.data !== undefined);
+  return {
+    flags: response.data.flags ?? 0,
+    components: response.data.components ?? [],
+    allowed_mentions: { parse: [] },
+  };
+};
+
+describe("Suspense の中身を待つ間の競合", () => {
+  test("複数の中身が近いタイミングでできたら、1 回の編集にまとめて送る", async () => {
+    const { app, Dashboard, loader, bodies, gets } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("a1", "b1");
+    await tasks.drain();
+
+    expect({
+      initial: textsOf(response),
+      edits: bodies.map(textsOf),
+      gets: gets(),
+    }).toStrictEqual({
+      initial: ["count 1", "a 読み込み中", "b 読み込み中"],
+      edits: [["count 1", "a1", "b1"]],
+      // inline の view なので、編集の前に 1 回だけ元のメッセージを確かめる
+      gets: 1,
+    });
+  });
+
+  test("複数の中身が離れたタイミングでできたら、できた順に編集する", async () => {
+    const { app, Dashboard, loader, bodies } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("a1");
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    loader.release("b1");
+    await tasks.drain();
+
+    expect({ initial: textsOf(response), edits: bodies.map(textsOf) }).toStrictEqual({
+      initial: ["count 1", "a 読み込み中", "b 読み込み中"],
+      edits: [
+        ["count 1", "a1", "b 読み込み中"],
+        ["count 1", "a1", "b1"],
+      ],
+    });
+  });
+
+  test("一部の中身だけ失敗したら、失敗したものは fallback のまま、できたものだけ差し替える", async () => {
+    const { app, Dashboard, loader, bodies, onError } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.fail("a1", new Error("a の取得に失敗しました"));
+    loader.release("b1");
+    await tasks.drain();
+
+    expect({
+      edits: bodies.map(textsOf),
+      errors: onError.mock.calls.map(([error]) => String(error)),
+    }).toStrictEqual({
+      edits: [["count 1", "a 読み込み中", "b1"]],
+      errors: ["Error: a の取得に失敗しました"],
+    });
+  });
+
+  test("描画の後、応答するまでの間に中身ができたら、その中身で応答し、同じ内容の編集は送らない", async () => {
+    const memory = createMemoryStateStore();
+    const saving = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let gated = false;
+    // dispatch での保存の途中で止め、その間に中身を終わらせる
+    const store: StateStore = {
+      load: (id) => memory.load(id),
+      save: async (id, snapshot, revision) => {
+        if (gated) {
+          saving.resolve();
+          await resume.promise;
+        }
+        return memory.save(id, snapshot, revision);
+      },
+    };
+    const { app, Dashboard, loader, bodies } = setupDashboard({ storage: "store", store });
+    const message = await app.renderMessage(Dashboard, {});
+    gated = true;
+    const tasks = createBackgroundTasks();
+
+    const responding = app.dispatchComponent(press(message, "更新"), tasks);
+    await saving.promise;
+    loader.release("a1", "b1");
+    // 中身の描画が終わるのを待ってから保存を再開する
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    gated = false;
+    resume.resolve();
+    const response = await responding;
+    await tasks.drain();
+
+    expect({ initial: textsOf(response), edits: bodies.map(textsOf) }).toStrictEqual({
+      initial: ["count 1", "a1", "b1"],
+      edits: [],
+    });
+  });
+
+  test("Suspense の中身にあるボタンは、中身の描画が応答の期限を過ぎても押せる", async () => {
+    const { app, Dashboard, loader, bodies } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    // 押したときの描画では、ボタンを含む中身がなかなか終わらない
+    loader.hold("a0");
+    loader.release("a10", "b10");
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "a0 の操作"), tasks);
+    loader.release("a0");
+    await tasks.drain();
+
+    expect({ initial: response, edits: bodies.map(textsOf) }).toStrictEqual({
+      initial: { type: 6 },
+      edits: [["count 10", "a10", "b10"]],
+    });
+  });
+
+  test.each(["store", "inline"] as const)(
+    "storage: %s で、中身を待つ間に別の操作で表示が変わったら、古い中身で上書きしない",
+    async (storage) => {
+      const { app, Dashboard, loader, bodies } = setupDashboard({ storage });
+      const message = await app.renderMessage(Dashboard, {});
+      loader.release("a-1", "b-1");
+      const tasks = createBackgroundTasks();
+
+      const loading = await app.dispatchComponent(press(message, "更新"), tasks);
+      const canceled = await app.dispatchComponent(press(messageOf(loading), "やめる"), tasks);
+      loader.release("a1", "b1");
+      await tasks.drain();
+
+      expect({
+        loading: textsOf(loading),
+        canceled: textsOf(canceled),
+        edits: bodies.map(textsOf),
+      }).toStrictEqual({
+        loading: ["count 1", "a 読み込み中", "b 読み込み中"],
+        canceled: ["count -1", "a-1", "b-1"],
+        edits: [],
+      });
+    },
+  );
 });

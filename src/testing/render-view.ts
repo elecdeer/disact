@@ -165,7 +165,11 @@ export const renderView = async <P extends object>(
   const nextToken = (): string => {
     tokenCount += 1;
     const token = `token-${tokenCount}`;
-    rest.register(token, { editOriginal: applyEdit, followup: applyFollowup });
+    rest.register(token, {
+      editOriginal: applyEdit,
+      followup: applyFollowup,
+      getOriginal: () => message,
+    });
     return token;
   };
 
@@ -188,6 +192,7 @@ export const renderView = async <P extends object>(
         : createCommandInteraction({ name: view.name, user: invoker, guildId, token: nextToken() }),
     deadline: Date.now() + DEFAULT_DEFER_AFTER_MS - SUSPENSE_MARGIN_MS,
     onUpdate: async (updated) => applyEdit(updated),
+    fetchCurrent: async () => message,
     waitUntil: tasks.waitUntil,
   });
 

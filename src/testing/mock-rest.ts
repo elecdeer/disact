@@ -6,6 +6,8 @@ export interface MockWebhookHandlers {
   readonly editOriginal: (data: APIInteractionResponseCallbackData) => void;
   /** POST /webhooks/{application}/{token} */
   readonly followup: (data: APIInteractionResponseCallbackData) => void;
+  /** GET /webhooks/{application}/{token}/messages/@original。今のメッセージを返す */
+  readonly getOriginal: () => APIInteractionResponseCallbackData;
 }
 
 /** Discord REST のモック。DisactOptions.rest.fetch に渡して使う */
@@ -30,7 +32,7 @@ const isCallbackData = (value: unknown): value is APIInteractionResponseCallback
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * interaction token で操作する webhook（元のメッセージの編集と追加のメッセージ）だけを扱う、
+ * interaction token で操作する webhook（元のメッセージの取得・編集と追加のメッセージ）だけを扱う、
  * Discord REST のモックを作る。それ以外のリクエストには 404 を返す。
  */
 export const createMockRest = (): MockRest => {
@@ -42,9 +44,14 @@ export const createMockRest = (): MockRest => {
     const handler = token === undefined ? undefined : handlers.get(token);
     if (handler === undefined) return new Response("Unknown Webhook", { status: 404 });
 
+    const original = match?.[2] !== undefined;
+    if ((init?.method ?? "GET") === "GET") {
+      return original
+        ? Response.json(handler.getOriginal())
+        : new Response("Method Not Allowed", { status: 405 });
+    }
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (!isCallbackData(body)) return new Response("Invalid Form Body", { status: 400 });
-    const original = match?.[2] !== undefined;
     if (init?.method === "PATCH" && original) {
       handler.editOriginal(body);
       return Response.json(body);

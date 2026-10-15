@@ -1,6 +1,7 @@
 import type {
   APIInteractionResponse,
   APIInteractionResponseCallbackData,
+  APIMessage,
   APIModalInteractionResponseCallbackData,
 } from "discord-api-types/v10";
 import { DisactError } from "../core/errors.ts";
@@ -27,6 +28,8 @@ export interface Responder {
   readonly defer: () => void;
   /** modal を開く。最初の応答でしか開けないので、応答済みならエラーにする */
   readonly modal: (data: APIModalInteractionResponseCallbackData) => void;
+  /** 元のメッセージの今の内容を取得する */
+  readonly original: () => Promise<APIMessage>;
 }
 
 /**
@@ -72,6 +75,7 @@ export const createResponder = (
         );
       }
     },
+    original: webhook.getOriginal,
   };
 };
 

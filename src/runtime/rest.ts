@@ -1,6 +1,7 @@
 import type {
   APIInteractionResponse,
   APIInteractionResponseCallbackData,
+  APIMessage,
 } from "discord-api-types/v10";
 
 const DEFAULT_BASE_URL = "https://discord.com/api/v10";
@@ -38,28 +39,33 @@ export interface InteractionWebhook {
   readonly editOriginal: (data: APIInteractionResponseCallbackData) => Promise<void>;
   /** 追加のメッセージを送る */
   readonly followup: (data: APIInteractionResponseCallbackData) => Promise<void>;
+  /** 元のメッセージ（interaction への最初の応答）を取得する */
+  readonly getOriginal: () => Promise<APIMessage>;
 }
 
 /**
  * Discord API にリクエストを送る。429 のときは retry_after だけ待って再試行する。
+ * 成功したときのレスポンスを返す。
  */
 const request = async (
   options: DiscordRestOptions,
   method: string,
   path: string,
-  body: unknown,
-): Promise<void> => {
+  body?: unknown,
+): Promise<Response> => {
   const fetchImpl = options.fetch ?? fetch;
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   for (let attempt = 0; ; attempt++) {
-    const response = await fetchImpl(`${options.baseUrl ?? DEFAULT_BASE_URL}${path}`, {
-      method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (response.ok) return;
+    // GET には body を付けられない
+    const response = await fetchImpl(
+      `${options.baseUrl ?? DEFAULT_BASE_URL}${path}`,
+      body === undefined
+        ? { method }
+        : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+    );
+    if (response.ok) return response;
     const text = await response.text();
     if (response.status === 429 && attempt < maxRetries) {
       await sleep(retryAfterMilliseconds(text, response.headers));
@@ -97,24 +103,36 @@ export const createInteractionWebhook = (
   applicationId: string,
   token: string,
   options: DiscordRestOptions = {},
-): InteractionWebhook => ({
-  editOriginal: (data) =>
-    request(options, "PATCH", `/webhooks/${applicationId}/${token}/messages/@original`, data),
-  followup: (data) => request(options, "POST", `/webhooks/${applicationId}/${token}`, data),
-});
+): InteractionWebhook => {
+  const original = `/webhooks/${applicationId}/${token}/messages/@original`;
+  return {
+    editOriginal: async (data) => {
+      await request(options, "PATCH", original, data);
+    },
+    followup: async (data) => {
+      await request(options, "POST", `/webhooks/${applicationId}/${token}`, data);
+    },
+    getOriginal: async () => {
+      const response = await request(options, "GET", original);
+      // 成功したレスポンスは Discord が返したメッセージの JSON として扱う
+      return (await response.json()) as APIMessage;
+    },
+  };
+};
 
 /**
  * interaction への応答を callback エンドポイントに送る。
  * Gateway で interaction を受け取った場合に使う（HTTP Interactions では HTTP レスポンスとして返す）。
  */
-export const sendInteractionCallback = (
+export const sendInteractionCallback = async (
   interaction: { readonly id: string; readonly token: string },
   response: APIInteractionResponse,
   options: DiscordRestOptions = {},
-): Promise<void> =>
-  request(
+): Promise<void> => {
+  await request(
     options,
     "POST",
     `/interactions/${interaction.id}/${interaction.token}/callback`,
     response,
   );
+};

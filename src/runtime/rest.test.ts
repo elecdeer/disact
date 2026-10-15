@@ -49,6 +49,24 @@ describe("createInteractionWebhook", () => {
     ]);
   });
 
+  test("元のメッセージを body の無い GET で取得する", async () => {
+    const { fetch, calls } = createFetch([Response.json({ id: "1", components: [] })]);
+    const webhook = createInteractionWebhook("app", "token", { fetch });
+
+    const message = await webhook.getOriginal();
+
+    expect({ message, calls }).toStrictEqual({
+      message: { id: "1", components: [] },
+      calls: [
+        {
+          url: "https://discord.com/api/v10/webhooks/app/token/messages/@original",
+          method: "GET",
+          body: undefined,
+        },
+      ],
+    });
+  });
+
   test("429 なら retry_after だけ待って再試行する", async () => {
     const sleep = vi.fn(async () => {});
     const { fetch, calls } = createFetch([
