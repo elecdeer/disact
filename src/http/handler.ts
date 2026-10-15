@@ -2,6 +2,7 @@ import type {
   APIApplicationCommandInteraction,
   APIInteraction,
   APIInteractionResponse,
+  APIInteractionResponseCallbackData,
 } from "discord-api-types/v10";
 import { DEFAULT_DEFER_AFTER_MS, type Disact, SUSPENSE_MARGIN_MS } from "../runtime/app.ts";
 import { updateData } from "../runtime/responder.ts";
@@ -84,13 +85,21 @@ export const createInteractionHandler = (
       interaction.token,
       options.rest,
     );
+    // defer した後の返信（fallback）の編集と、Suspense の中身での編集が並行すると、
+    // 後から送った中身の編集が先に反映され、fallback で上書きされうる。送った順に 1 つずつ送る
+    let editing: Promise<void> = Promise.resolve();
+    const editOriginal = (data: APIInteractionResponseCallbackData): Promise<void> => {
+      const edited = editing.then(() => webhook.editOriginal(data));
+      editing = edited.catch(() => {});
+      return edited;
+    };
     const context: CommandContext = {
       reply: async (view, props, replyOptions = {}) => {
         const message = await app.renderMessage(view, props, {
           interaction,
           // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
           deadline,
-          onUpdate: (updated) => webhook.editOriginal(updateData(updated)),
+          onUpdate: (updated) => editOriginal(updateData(updated)),
           fetchCurrent: () => webhook.getOriginal(),
           waitUntil,
         });
@@ -114,7 +123,7 @@ export const createInteractionHandler = (
           );
         }
         const { flags = 0, components = [], allowed_mentions } = response.data;
-        await webhook.editOriginal(
+        await editOriginal(
           updateData({ flags, components, allowed_mentions: allowed_mentions ?? { parse: [] } }),
         );
       }),

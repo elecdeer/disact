@@ -396,3 +396,71 @@ describe("初回の描画が Discord の応答期限（3 秒）を超える場�
     });
   });
 });
+
+describe("コマンドの返信が Discord に反映される前の差し替え", () => {
+  test("defer した後の返信（fallback）の編集が終わる前に中身ができても、最後は中身で編集する", async () => {
+    const signer = await createSigner();
+    const content = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await content.promise;
+      return <TextDisplay>中身</TextDisplay>;
+    };
+    const Report = defineView("report", () => {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <Suspense fallback={<TextDisplay>読み込み中</TextDisplay>}>
+            <Slow />
+          </Suspense>
+          <ActionRow>
+            <Button onClick={() => setCount((c) => c + 1)}>{`更新 ${count}`}</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    // 最初の編集（fallback）だけ Discord に反映されるまで時間がかかり、後の編集に追い越されうる
+    let original: unknown = { components: [] };
+    const edits: string[][] = [];
+    const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET") return Response.json(original);
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      edits.push(textsOf(body));
+      await new Promise((resolve) => setTimeout(resolve, edits.length === 1 ? 400 : 0));
+      original = body;
+      return new Response(null, { status: 204 });
+    });
+    const gate = Promise.withResolvers<void>();
+    const app = createDisact({ views: [Report], rest: { fetch } });
+    const handler = createInteractionHandler(app, {
+      publicKey: signer.publicKeyHex,
+      rest: { fetch },
+      deferAfterMs: 10,
+      commands: {
+        report: async (_, { reply }) => {
+          await gate.promise;
+          return reply(Report, {});
+        },
+      },
+    });
+    const tasks = createBackgroundTasks();
+
+    const response = await readResponse(
+      await handler(await signer.request(commandInteraction("report")), tasks),
+    );
+    gate.resolve();
+    // fallback の編集を送り始めてから中身を終わらせる
+    await vi.waitFor(() => expect(edits).toHaveLength(1));
+    content.resolve();
+    await tasks.drain();
+
+    expect({
+      response,
+      edits,
+      final: textsOf(original),
+    }).toStrictEqual({
+      response: { type: 5, data: { flags: 0 } },
+      edits: [["読み込み中"], ["中身"]],
+      final: ["中身"],
+    });
+  });
+});

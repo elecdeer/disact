@@ -73,10 +73,14 @@ custom_id → instanceId / path / event を取り出す
   - 応答や編集のシリアライズの時点で中身ができていれば、その中身を入れて送り、同じ内容の編集は送らない（描画後の保存の間に中身ができる場合など）
   - 中身を待つ間に、別の操作（fallback のボタンなど）で表示が変わっていたら、古い表示で上書きしないよう編集をやめる
     - store の view: 保存の revision が競合したらやめる
-    - inline の view: サーバーに最新の表示の記録が無いので、編集の前に `GET @original` で今のメッセージを取得し、最後に送ったメッセージと custom_id（state を含む）を比べて、違えばやめる。components の JSON は Discord が `id` などを補うので、custom_id だけを比べる
+    - inline の view: サーバーに最新の表示の記録が無いので、編集の前に `GET @original` で今のメッセージを取得し、custom_id（state を含む）を比べて、この操作の流れで表示したもののどれとも違えばやめる。components の JSON は Discord が `id` などを補うので、custom_id だけを比べる
+      - 比べる相手は、送ったメッセージと、それ以前に表示されていたもの（ボタンの操作なら操作される前のメッセージ、コマンドの返信なら defer した直後の部品の無いもの）。自分の応答や編集が Discord にまだ反映されていない間は、それ以前の表示が返ってくるため
+      - 別の操作で変わった表示は、state が違うので custom_id がどれとも一致しない（ただし、別の操作の結果が以前と同じ state なら区別できない）
     - inline の view でも、操作できる部品（custom_id）が無いメッセージは別の操作で変わりえないので、取得しない（API の呼び出しを減らすため）
     - 制約: inline の view では、取得と編集の間（数十ミリ秒）に割り込んだ操作は検出できない。確実に防ぎたい場合は `storage: "store"` を使う
     - コマンドの返信（renderMessage）では `fetchCurrent` を渡したときだけ確かめる。`createInteractionHandler` は `GET @original` を渡す
+  - `createInteractionHandler` は、defer した後の返信（fallback）の編集と中身での編集を、送った順に 1 つずつ送る（並行すると後の編集が先に反映され、fallback で上書きされうるため）
+  - 差し替えの編集や取得が失敗したら onError に渡すだけにし、本人にエラーのメッセージは送らない（操作の結果は最初の応答で反映済みのため）。表示は fallback のまま残る
   - handler を探す描画（lookup）では fallback も描画し、中身は同じ締め切りまで待つ。押されたボタンが見つからず、読み込み中の中身があれば、その完了を待ってから探し直す
   - 応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ
   - fallback で応答した後に中身の描画が失敗したら、fallback のまま onError に渡す（エラー表示を出したいときは中身を ErrorBoundary で包む）

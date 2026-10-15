@@ -290,6 +290,8 @@ export const createDisact = (options: DisactOptions): Disact => {
     responder: Responder,
     info: InteractionInfo,
     deadline: number,
+    /** 操作される前のメッセージの components */
+    previous: readonly unknown[] | undefined,
   ): Promise<
     | {
         readonly view: ViewDefinition<never>;
@@ -299,7 +301,10 @@ export const createDisact = (options: DisactOptions): Disact => {
         readonly commit: () => Promise<boolean>;
         /** open が要求された modal を開く */
         readonly openModal: (id: string) => Promise<void>;
-        /** 最後の commit で間に合わなかった Suspense の中身ができしだい、メッセージを編集する */
+        /**
+         * 最後の commit で間に合わなかった Suspense の中身ができしだい、メッセージを編集する。
+         * 失敗しても reject せず onError に渡す
+         */
         readonly stream: () => Promise<void>;
       }
     | undefined
@@ -317,8 +322,8 @@ export const createDisact = (options: DisactOptions): Disact => {
     const { renderer, root, modals } = prepared;
 
     let lastTree: RenderedNode[] = [];
-    /** 最後に送ったメッセージ */
-    let lastSent: SerializedMessage | undefined;
+    // 応答がまだ Discord に反映されていなければ、元のメッセージは操作される前のまま
+    const guard = createDisplayGuard(previous === undefined ? [] : [previous]);
     /** 最後に送ったメッセージに中身が入っている Suspense */
     let shown: ReadonlySet<PendingSuspense> = new Set();
 
@@ -332,8 +337,8 @@ export const createDisact = (options: DisactOptions): Disact => {
       const message = toMessage(view, tree, payload);
       // シリアライズと同期的に記録する（その後にできた中身は、まだ送っていないものとして扱う）
       shown = settledSuspenses(renderer);
+      guard.sent(message.components);
       await responder.update(message);
-      lastSent = message;
     };
 
     /**
@@ -374,11 +379,7 @@ export const createDisact = (options: DisactOptions): Disact => {
           () => shown,
           async () => {
             // inline の view は保存の競合で検出できないので、今のメッセージと比べる
-            if (
-              view.storage === "inline" &&
-              lastSent !== undefined &&
-              !(await isUnchanged(lastSent, responder.original))
-            ) {
+            if (view.storage === "inline" && !(await guard.isUnchanged(responder.original))) {
               return false;
             }
             const result = await persist(
@@ -392,7 +393,8 @@ export const createDisact = (options: DisactOptions): Disact => {
             await send(lastTree, result.payload);
             return true;
           },
-        ),
+          // 操作の結果は最初の応答で反映済みなので、差し替えの失敗は利用者にエラーとして見せない
+        ).catch((error: unknown) => options.onError?.(error)),
       openModal: async (id) => {
         // modal は最初の応答でしか開けない。応答済みなら state を保存せずに失敗させる
         if (responder.responded()) {
@@ -425,7 +427,13 @@ export const createDisact = (options: DisactOptions): Disact => {
     responder: Responder,
     deadline: number,
   ): Promise<void> => {
-    const resumed = await resume(data, responder, interactionInfo(interaction), deadline);
+    const resumed = await resume(
+      data,
+      responder,
+      interactionInfo(interaction),
+      deadline,
+      interaction.message.components,
+    );
     if (resumed === undefined) return;
     const { view, prepared, commit, openModal, stream } = resumed;
 
@@ -467,7 +475,13 @@ export const createDisact = (options: DisactOptions): Disact => {
     responder: Responder,
     deadline: number,
   ): Promise<void> => {
-    const resumed = await resume(data, responder, interactionInfo(interaction), deadline);
+    const resumed = await resume(
+      data,
+      responder,
+      interactionInfo(interaction),
+      deadline,
+      interaction.message?.components,
+    );
     if (resumed === undefined) return;
     const { prepared, commit, stream } = resumed;
 
@@ -567,7 +581,9 @@ export const createDisact = (options: DisactOptions): Disact => {
       // シリアライズと同期的に記録する（その後にできた中身は、まだ送っていないものとして扱う）
       let shown = settledSuspenses(renderer);
       if (onUpdate !== undefined && renderer.pending().length > 0) {
-        let lastSent = message;
+        // 返信がまだ Discord に反映されていなければ、元のメッセージは defer した直後の部品の無いもの
+        const guard = createDisplayGuard([[]]);
+        guard.sent(message.components);
         const streaming = streamPending(
           renderer,
           options.onError,
@@ -577,7 +593,7 @@ export const createDisact = (options: DisactOptions): Disact => {
             if (
               registered.storage === "inline" &&
               fetchCurrent !== undefined &&
-              !(await isUnchanged(lastSent, fetchCurrent))
+              !(await guard.isUnchanged(fetchCurrent))
             ) {
               return false;
             }
@@ -590,8 +606,8 @@ export const createDisact = (options: DisactOptions): Disact => {
             persistence = next.persistence;
             const updated = toMessage(registered, tree, next.payload);
             shown = settledSuspenses(renderer);
+            guard.sent(updated.components);
             await onUpdate(updated);
-            lastSent = updated;
             return true;
           },
         ).catch((error: unknown) => options.onError?.(error));
@@ -663,21 +679,43 @@ const customIdsOf = (value: unknown): string[] => {
 };
 
 /**
- * 最後に送ったメッセージが、別の操作で変わっていないか確かめる。
- * components の JSON は Discord が id などを補うので、custom_id（state を含む）だけを比べる。
+ * メッセージを、custom_id（state を含む）の並びで表す。
+ * components の JSON は Discord が id などを補うので、custom_id だけで比べる。
  */
-const isUnchanged = async (
-  sent: SerializedMessage,
-  fetchCurrent: () => Promise<{ readonly components?: readonly unknown[] }>,
-): Promise<boolean> => {
-  const sentIds = customIdsOf(sent.components);
-  // 操作できる部品が無ければ、ほかの操作で変わることは無いので取得しない
-  if (sentIds.length === 0) return true;
-  const current = await fetchCurrent();
-  const currentIds = customIdsOf(current.components ?? []);
-  return (
-    currentIds.length === sentIds.length && currentIds.every((id, index) => id === sentIds[index])
-  );
+const displayKeyOf = (components: readonly unknown[]): string => customIdsOf(components).join("\n");
+
+interface DisplayGuard {
+  /** 送ったメッセージを記録する */
+  readonly sent: (components: readonly unknown[]) => void;
+  /**
+   * 今のメッセージが、この操作の流れで表示したもの（送ったものか、それ以前のもの）のままか確かめる。
+   * 自分の応答や編集が Discord にまだ反映されていない間は、それ以前の表示が返ってくるので、それも許す。
+   * 別の操作で変わっていれば、state が違うので custom_id がどれとも一致しない
+   */
+  readonly isUnchanged: (
+    fetchCurrent: () => Promise<{ readonly components?: readonly unknown[] }>,
+  ) => Promise<boolean>;
+}
+
+/**
+ * 別の操作で表示が変わっていないかを確かめる DisplayGuard を作る。
+ * known には、送る前から表示されている（されうる）メッセージを渡す。
+ */
+const createDisplayGuard = (known: readonly (readonly unknown[])[]): DisplayGuard => {
+  const keys = new Set(known.map(displayKeyOf));
+  let last: string | undefined;
+  return {
+    sent: (components) => {
+      last = displayKeyOf(components);
+      keys.add(last);
+    },
+    isUnchanged: async (fetchCurrent) => {
+      // 操作できる部品が無ければ、ほかの操作で変わることは無いので取得しない
+      if (last === undefined || last === "") return true;
+      const current = await fetchCurrent();
+      return keys.has(displayKeyOf(current.components ?? []));
+    },
+  };
 };
 
 /**

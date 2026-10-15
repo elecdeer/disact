@@ -22,14 +22,18 @@ const createRecordingFetch = () => {
   const bodies: unknown[] = [];
   let gets = 0;
   let original: unknown = { components: [] };
+  /** 指定すると、その method のリクエストをこのレスポンスで失敗させる */
+  let failure: { readonly method: string; readonly status: number } | undefined;
   const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    if ((init?.method ?? "GET") === "GET") {
-      gets += 1;
-      return Response.json(original);
+    const method = init?.method ?? "GET";
+    if (method === "GET") gets += 1;
+    if (failure?.method === method) {
+      return Response.json({ message: "error" }, { status: failure.status });
     }
+    if (method === "GET") return Response.json(original);
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     bodies.push(body);
-    if (init?.method === "PATCH") original = body;
+    if (method === "PATCH") original = body;
     return new Response(null, { status: 204 });
   });
   return {
@@ -40,6 +44,10 @@ const createRecordingFetch = () => {
     /** 元のメッセージを、最初の応答で表示した内容にする */
     show: (message: unknown) => {
       original = message;
+    },
+    /** 以降の method のリクエストを status で失敗させる */
+    fail: (method: string, status: number) => {
+      failure = { method, status };
     },
   };
 };
@@ -406,7 +414,7 @@ const setupDashboard = (
     }),
     rest,
   );
-  return { app, Dashboard, loader, bodies, gets, onError };
+  return { app, Dashboard, loader, bodies, gets, onError, rest };
 };
 
 /**
@@ -572,4 +580,90 @@ describe("Suspense の中身を待つ間の競合", () => {
       });
     },
   );
+});
+
+/**
+ * 本人にだけ見えるエラーのメッセージ（追加のメッセージ）を取り出す。
+ */
+const followupsOf = (bodies: readonly unknown[]): unknown[] =>
+  bodies.filter((body) => typeof body === "object" && body !== null && "content" in body);
+
+describe("自分の応答が Discord に反映される前の差し替え", () => {
+  test("最初の応答が反映される前に中身ができても、反映されたら中身で編集する", async () => {
+    const { app, Dashboard, loader, bodies, rest } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    // Discord が応答をまだ反映しておらず、元のメッセージは押される前のまま
+    rest.show(message);
+    loader.release("a1", "b1");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    rest.show(messageOf(response));
+    await tasks.drain();
+
+    expect(bodies.map(textsOf)).toStrictEqual([["count 1", "a1", "b1"]]);
+  });
+});
+
+describe("差し替えの最中に Discord API が失敗した場合", () => {
+  test("編集が失敗したら onError に渡し、操作は反映済みなのでエラーのメッセージは送らない", async () => {
+    const { app, Dashboard, loader, bodies, onError, rest } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    rest.fail("PATCH", 500);
+    loader.release("a1", "b1");
+    await tasks.drain();
+
+    expect({
+      initial: textsOf(response),
+      followups: followupsOf(bodies),
+      errors: onError.mock.calls.map(([error]) => (error as Error).name),
+    }).toStrictEqual({
+      initial: ["count 1", "a 読み込み中", "b 読み込み中"],
+      followups: [],
+      errors: ["DiscordApiError"],
+    });
+  });
+
+  test("元のメッセージの取得が失敗したら onError に渡し、編集もエラーのメッセージも送らない", async () => {
+    const { app, Dashboard, loader, bodies, onError, rest } = setupDashboard();
+    const message = await app.renderMessage(Dashboard, {});
+    const tasks = createBackgroundTasks();
+
+    await app.dispatchComponent(press(message, "更新"), tasks);
+    rest.fail("GET", 404);
+    loader.release("a1", "b1");
+    await tasks.drain();
+
+    expect({
+      bodies,
+      errors: onError.mock.calls.map(([error]) => (error as Error).name),
+    }).toStrictEqual({ bodies: [], errors: ["DiscordApiError"] });
+  });
+
+  test("renderMessage の onUpdate が失敗したら onError に渡す", async () => {
+    const { app, Report, gate, onError } = setup({ slowInitially: true });
+    const tasks = createBackgroundTasks();
+
+    await app.renderMessage(
+      Report,
+      {},
+      {
+        deadline: Date.now(),
+        onUpdate: async () => {
+          throw new Error("編集に失敗しました");
+        },
+        waitUntil: tasks.waitUntil,
+      },
+    );
+    gate.resolve();
+    await tasks.drain();
+
+    expect(onError.mock.calls.map(([error]) => String(error))).toStrictEqual([
+      "Error: 編集に失敗しました",
+    ]);
+  });
 });
