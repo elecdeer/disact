@@ -8,7 +8,7 @@ import type { SerializedMessage } from "../core/components/message.ts";
 import { createElement, type DisactElement } from "../core/element.ts";
 import { DisactError } from "../core/errors.ts";
 import { type ComponentEvent, createComponentEvent } from "../core/event.ts";
-import type { HostEvent, HostNode, NodePath, RenderedNode } from "../core/host.ts";
+import type { HostEvent, HostNode, NodePath, RenderedNode, SuspenseNode } from "../core/host.ts";
 import type { JsonValue } from "../core/json.ts";
 import {
   createRenderer,
@@ -376,6 +376,7 @@ export const createDisact = (options: DisactOptions): Disact => {
         streamPending(
           renderer,
           options.onError,
+          () => lastTree,
           () => shown,
           async () => {
             // inline の view は保存の競合で検出できないので、今のメッセージと比べる
@@ -447,11 +448,9 @@ export const createDisact = (options: DisactOptions): Disact => {
 
     // Suspense の外や fallback のボタンなら、中身の読み込みを待たずに見つけられる
     const lookupTree = await prepared.renderer.render(prepared.root, { mode: "lookup", deadline });
-    let target = findHandler(lookupTree, data.handler);
-    if (target === undefined && prepared.renderer.pending().length > 0) {
-      await Promise.all(prepared.renderer.pending().map((pending) => pending.settled));
-      target = findHandler(lookupTree, data.handler);
-    }
+    const target = await findAfterPending(prepared.renderer, () =>
+      findHandler(lookupTree, data.handler),
+    );
     if (target === undefined) {
       await responder.ephemeral(messages.expired);
       return;
@@ -489,10 +488,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     const findEntry = () =>
       [...prepared.modals.entries].find(([id]) => modalHandlerId(id) === data.handler);
     // Suspense の中身にある useModal なら、中身の読み込みを待ってから探す
-    if (findEntry() === undefined && prepared.renderer.pending().length > 0) {
-      await Promise.all(prepared.renderer.pending().map((pending) => pending.settled));
-    }
-    const found = findEntry();
+    const found = await findAfterPending(prepared.renderer, findEntry);
     const entry = found?.[1];
     if (entry === undefined || entry.pending === null) {
       await responder.ephemeral(messages.expired);
@@ -587,6 +583,7 @@ export const createDisact = (options: DisactOptions): Disact => {
         const streaming = streamPending(
           renderer,
           options.onError,
+          () => tree,
           () => shown,
           async () => {
             // inline の view は保存の競合で検出できないので、今のメッセージと比べる
@@ -719,20 +716,61 @@ const createDisplayGuard = (known: readonly (readonly unknown[])[]): DisplayGuar
 };
 
 /**
+ * find で見つかるまで、読み込み中の Suspense の中身を待って探し直す。読み込み中のものが無くなったら undefined を返す。
+ * 中身の中にある Suspense は外側の中身ができてから登録されるので、一度待つだけでは足りない。
+ */
+const findAfterPending = async <T>(
+  renderer: Renderer,
+  find: () => T | undefined,
+): Promise<T | undefined> => {
+  for (;;) {
+    const found = find();
+    if (found !== undefined) return found;
+    const waiting = renderer.pending().filter((pending) => pending.status().kind === "pending");
+    if (waiting.length === 0) return undefined;
+    await Promise.all(waiting.map((pending) => pending.settled));
+  }
+};
+
+/**
+ * 表示に出ている Suspense を集める。Suspense は中身があれば中身、無ければ fallback をたどる。
+ */
+const visibleSuspenses = (
+  nodes: readonly RenderedNode[],
+  found: Set<SuspenseNode> = new Set(),
+): Set<SuspenseNode> => {
+  for (const node of nodes) {
+    if (node.kind === "text") continue;
+    if (node.kind === "suspense") {
+      found.add(node);
+      visibleSuspenses(node.content ?? node.fallback, found);
+      continue;
+    }
+    visibleSuspenses(node.children, found);
+    for (const slot of Object.values(node.slots)) visibleSuspenses(slot, found);
+  }
+  return found;
+};
+
+/**
  * 期限に間に合わなかった Suspense の中身ができしだい、publish で送る。
  * 中身が 1 つできたら少し待ち、その間にできたものとまとめて送る。publish が false を返したらやめる。
  * 送ったメッセージに中身が入っているもの（shown）は送らない。publish は送るときに shown を更新する。
  * 中身の描画に失敗したものは onError に渡し、fallback のままにする。
+ * 表示に出ていない Suspense（中身ができた Suspense の fallback の中にあるものや、
+ * 前の描画で遅れて登録されたもの）は、待たずに無視する。
  */
 const streamPending = async (
   renderer: Renderer,
   onError: ((error: unknown) => void) | undefined,
+  tree: () => readonly RenderedNode[],
   shown: () => ReadonlySet<PendingSuspense>,
   publish: () => Promise<boolean>,
 ): Promise<void> => {
   const reported = new Set<PendingSuspense>();
   for (;;) {
-    const all = renderer.pending();
+    const visible = visibleSuspenses(tree());
+    const all = renderer.pending().filter((pending) => visible.has(pending.node));
     for (const pending of all) {
       const status = pending.status();
       if (status.kind === "failed" && !reported.has(pending)) {

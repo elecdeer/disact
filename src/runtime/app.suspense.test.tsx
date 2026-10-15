@@ -336,7 +336,11 @@ const createLoader = () => {
     gates.set(id, created);
     return created;
   };
-  const Load = async (props: { id: string; onAction: () => void }): Promise<DisactNode> => {
+  const Load = async (props: {
+    id: string;
+    onAction: () => void;
+    children?: DisactNode;
+  }): Promise<DisactNode> => {
     await gateOf(props.id).promise;
     return (
       <>
@@ -344,6 +348,7 @@ const createLoader = () => {
         <ActionRow>
           <Button onClick={props.onAction}>{`${props.id} の操作`}</Button>
         </ActionRow>
+        {props.children}
       </>
     );
   };
@@ -665,5 +670,208 @@ describe("差し替えの最中に Discord API が失敗した場合", () => {
     expect(onError.mock.calls.map(([error]) => String(error))).toStrictEqual([
       "Error: 編集に失敗しました",
     ]);
+  });
+});
+
+/**
+ * Suspense の中身の中に、もう 1 つ Suspense がある view を作る。
+ * 外側の中身の id は `o{count}`、内側は `i{count}` になる。
+ */
+const setupNested = () => {
+  const loader = createLoader();
+  const { Load } = loader;
+  // 初回の描画はすぐ終わる
+  loader.release("o0", "i0");
+  const Nested = defineView("nested", () => {
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <TextDisplay>{`count ${count}`}</TextDisplay>
+        <Suspense fallback={<TextDisplay>外側 読み込み中</TextDisplay>}>
+          <Load id={`o${count}`} onAction={() => setCount((c) => c + 100)}>
+            <Suspense fallback={<TextDisplay>内側 読み込み中</TextDisplay>}>
+              <Load id={`i${count}`} onAction={() => setCount((c) => c + 10)} />
+            </Suspense>
+          </Load>
+        </Suspense>
+        <ActionRow>
+          <Button onClick={() => setCount((c) => c + 1)}>更新</Button>
+        </ActionRow>
+      </>
+    );
+  });
+  const rest = createRecordingFetch();
+  const onError = vi.fn();
+  const app = trackResponses(
+    createDisact({ views: [Nested], rest: { fetch: rest.fetch }, deferAfterMs: 600, onError }),
+    rest,
+  );
+  return { app, Nested, loader, bodies: rest.bodies, onError };
+};
+
+describe("入れ子の Suspense", () => {
+  test("外側の中身が期限後にでき、内側の中身がさらに遅れたら、外側、内側の順に編集する", async () => {
+    const { app, Nested, loader, bodies } = setupNested();
+    const message = await app.renderMessage(Nested, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("o1");
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    loader.release("i1");
+    await tasks.drain();
+
+    expect({ initial: textsOf(response), edits: bodies.map(textsOf) }).toStrictEqual({
+      initial: ["count 1", "外側 読み込み中"],
+      edits: [
+        ["count 1", "o1", "内側 読み込み中"],
+        ["count 1", "o1", "i1"],
+      ],
+    });
+  });
+
+  test("外側と内側の中身が近いタイミングでできたら、1 回の編集にまとめる", async () => {
+    const { app, Nested, loader, bodies } = setupNested();
+    const message = await app.renderMessage(Nested, {});
+    const tasks = createBackgroundTasks();
+
+    await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("o1", "i1");
+    await tasks.drain();
+
+    expect(bodies.map(textsOf)).toStrictEqual([["count 1", "o1", "i1"]]);
+  });
+
+  test("外側の中身が期限後にでき、その中の内側の中身がすぐ失敗したら、外側ごと fallback のままにする", async () => {
+    const { app, Nested, loader, bodies, onError } = setupNested();
+    const message = await app.renderMessage(Nested, {});
+    const tasks = createBackgroundTasks();
+
+    await app.dispatchComponent(press(message, "更新"), tasks);
+    // 内側の失敗は Suspense では捕まえず、外側の中身の失敗として伝わる（捕まえるのは ErrorBoundary）
+    loader.fail("i1", new Error("内側の取得に失敗しました"));
+    loader.release("o1");
+    await tasks.drain();
+
+    expect({
+      edits: bodies.length,
+      errors: onError.mock.calls.map(([error]) => String(error)),
+    }).toStrictEqual({ edits: 0, errors: ["Error: 内側の取得に失敗しました"] });
+  });
+
+  test("外側の中身を差し替えた後に内側の中身の描画が失敗したら、内側は fallback のままにする", async () => {
+    const { app, Nested, loader, bodies, onError } = setupNested();
+    const message = await app.renderMessage(Nested, {});
+    const tasks = createBackgroundTasks();
+
+    await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("o1");
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    loader.fail("i1", new Error("内側の取得に失敗しました"));
+    await tasks.drain();
+
+    expect({
+      edits: bodies.map(textsOf),
+      errors: onError.mock.calls.map(([error]) => String(error)),
+    }).toStrictEqual({
+      edits: [["count 1", "o1", "内側 読み込み中"]],
+      errors: ["Error: 内側の取得に失敗しました"],
+    });
+  });
+
+  test("外側も内側も描画が遅くても、内側の中身にあるボタンを押せる", async () => {
+    const { app, Nested, loader } = setupNested();
+    const message = await app.renderMessage(Nested, {});
+    // 押したときの描画では、外側も内側もなかなか終わらない
+    loader.hold("o0");
+    loader.hold("i0");
+    loader.release("o10", "i10");
+
+    const responding = app.dispatchComponent(press(message, "i0 の操作"));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    loader.release("o0");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    loader.release("i0");
+    const response = await responding;
+
+    expect({ type: response?.type, texts: textsOf(response) }).toStrictEqual({
+      type: 7,
+      texts: ["count 10", "o10", "i10"],
+    });
+  });
+
+  test("fallback の中の Suspense は、外側の中身ができたら待たず、編集もしない", async () => {
+    const loader = createLoader();
+    const { Load } = loader;
+    loader.release("o0");
+    const Fallback = defineView("fallback-nested", () => {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <Suspense
+            fallback={
+              <Suspense fallback={<TextDisplay>準備中</TextDisplay>}>
+                <Load id="f" onAction={() => {}} />
+              </Suspense>
+            }
+          >
+            <Load id={`o${count}`} onAction={() => {}} />
+          </Suspense>
+          <ActionRow>
+            <Button onClick={() => setCount((c) => c + 1)}>更新</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const rest = createRecordingFetch();
+    const app = trackResponses(
+      createDisact({ views: [Fallback], rest: { fetch: rest.fetch }, deferAfterMs: 600 }),
+      rest,
+    );
+    const message = await app.renderMessage(Fallback, {});
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(message, "更新"), tasks);
+    loader.release("o1");
+    await vi.waitFor(() => expect(rest.bodies).toHaveLength(1));
+    // 表示されなくなった fallback の中身ができても、編集しない
+    loader.release("f");
+    await tasks.drain();
+
+    expect({ initial: textsOf(response), edits: rest.bodies.map(textsOf) }).toStrictEqual({
+      initial: ["準備中"],
+      edits: [["o1"]],
+    });
+  });
+
+  test("表示されなくなった fallback の中身が終わらなくても、差し替えの処理は終わる", async () => {
+    const loader = createLoader();
+    const { Load } = loader;
+    const Fallback = defineView("fallback-hang", () => (
+      <Suspense
+        timeout={0}
+        fallback={
+          <Suspense fallback={<TextDisplay>準備中</TextDisplay>}>
+            <Load id="f" onAction={() => {}} />
+          </Suspense>
+        }
+      >
+        <Load id="o" onAction={() => {}} />
+      </Suspense>
+    ));
+    const app = createDisact({ views: [Fallback] });
+    const onUpdate = vi.fn(async (_message: unknown) => {});
+    const tasks = createBackgroundTasks();
+
+    await app.renderMessage(
+      Fallback,
+      {},
+      { deadline: Date.now(), onUpdate, waitUntil: tasks.waitUntil },
+    );
+    loader.release("o");
+    // f は最後まで終わらない
+    await tasks.drain();
+
+    expect(onUpdate.mock.calls.map(([updated]) => textsOf(updated))).toStrictEqual([["o"]]);
   });
 });

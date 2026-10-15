@@ -82,6 +82,10 @@ custom_id → instanceId / path / event を取り出す
   - `createInteractionHandler` は、defer した後の返信（fallback）の編集と中身での編集を、送った順に 1 つずつ送る（並行すると後の編集が先に反映され、fallback で上書きされうるため）
   - 差し替えの編集や取得が失敗したら onError に渡すだけにし、本人にエラーのメッセージは送らない（操作の結果は最初の応答で反映済みのため）。表示は fallback のまま残る
   - handler を探す描画（lookup）では fallback も描画し、中身は同じ締め切りまで待つ。押されたボタンが見つからず、読み込み中の中身があれば、その完了を待ってから探し直す
+    - 中身の中にある Suspense は、外側の中身ができてから登録されるので、見つかるか読み込み中のものが無くなるまで繰り返す
+  - 入れ子の Suspense では、外側の中身ができたら、その中の内側の Suspense の中身を同じように待って差し替える
+    - 差し替えで待つのは、表示に出ている Suspense だけにする（中身ができた Suspense の fallback の中にあるものは、終わるのを待たず、終わっても編集しない）
+    - 中身の中の Suspense の中身がすぐ失敗した場合は、Suspense では捕まえず外側の中身の失敗として伝わる（捕まえるのは ErrorBoundary）
   - 応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ
   - fallback で応答した後に中身の描画が失敗したら、fallback のまま onError に渡す（エラー表示を出したいときは中身を ErrorBoundary で包む）
   - コマンドの返信（renderMessage）でも、deadline と onUpdate を渡すと同じように差し替える
