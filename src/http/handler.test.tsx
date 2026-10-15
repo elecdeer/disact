@@ -1,14 +1,19 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { assert, describe, expect, test, vi } from "vite-plus/test";
-import { ActionRow, Button, TextDisplay, useInteraction, useState } from "../index.ts";
+import type { DisactNode } from "../core/element.ts";
+import { ActionRow, Button, Suspense, TextDisplay, useInteraction, useState } from "../index.ts";
 import { toNodeListener } from "../node/index.ts";
 import { createDisact } from "../runtime/app.ts";
 import { createBackgroundTasks } from "../runtime/background.ts";
 import { defineView } from "../runtime/view.ts";
 import { createComponentInteraction, TEST_USER } from "../testing/index.ts";
 import type { APIInteractionResponse } from "discord-api-types/v10";
-import { createInteractionHandler, type InteractionHandlerOptions } from "./handler.ts";
+import {
+  type CommandHandler,
+  createInteractionHandler,
+  type InteractionHandlerOptions,
+} from "./handler.ts";
 
 interface Signer {
   readonly publicKeyHex: string;
@@ -77,6 +82,12 @@ const commandInteraction = (name: string) => ({
   user: TEST_USER,
   data: { id: "800000000000000001", name, type: 1 },
 });
+
+/**
+ * メッセージ JSON 内の TextDisplay の内容を取り出す。
+ */
+const textsOf = (data: unknown): string[] =>
+  [...JSON.stringify(data).matchAll(/"type":10,"content":"([^"]*)"/g)].map((m) => m[1] ?? "");
 
 /**
  * handler を作る。
@@ -248,5 +259,140 @@ describe("toNodeListener", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe("初回の描画が Discord の応答期限（3 秒）を超える場合", () => {
+  /** Discord が最初の応答を待つ時間 */
+  const DISCORD_RESPONSE_LIMIT_MS = 3000;
+  /** 応答期限を超える描画の時間 */
+  const SLOW_RENDER_MS = 3500;
+
+  /**
+   * 描画に SLOW_RENDER_MS かかる async コンポーネント。
+   */
+  const SlowContent = async (props: { label: string }): Promise<DisactNode> => {
+    await new Promise((resolve) => setTimeout(resolve, SLOW_RENDER_MS));
+    return <TextDisplay>{props.label}</TextDisplay>;
+  };
+
+  const WithSuspense = defineView("with-suspense", () => (
+    <>
+      <TextDisplay>見出し</TextDisplay>
+      <Suspense fallback={<TextDisplay>読み込み中</TextDisplay>}>
+        <SlowContent label="中身" />
+      </Suspense>
+    </>
+  ));
+
+  const WithoutSuspense = defineView("without-suspense", () => (
+    <>
+      <TextDisplay>見出し</TextDisplay>
+      <SlowContent label="中身" />
+    </>
+  ));
+
+  /**
+   * 既定の設定（deferAfterMs を省略）で handler を作り、コマンドを実行する。
+   * 時刻はフェイクタイマーで進め、応答を返した時刻と webhook への送信を記録する。
+   */
+  const run = async (
+    command: CommandHandler,
+    { delayBeforeCommandMs = 0 }: { readonly delayBeforeCommandMs?: number } = {},
+  ) => {
+    const signer = await createSigner();
+    const fetch = vi.fn(
+      async (_input: string | URL | Request, _init?: RequestInit) =>
+        new Response(null, { status: 204 }),
+    );
+    const app = createDisact({ views: [WithSuspense, WithoutSuspense], rest: { fetch } });
+    const started = Promise.withResolvers<void>();
+    const handler = createInteractionHandler(app, {
+      publicKey: signer.publicKeyHex,
+      rest: { fetch },
+      commands: {
+        slow: async (interaction, context) => {
+          started.resolve();
+          return command(interaction, context);
+        },
+      },
+    });
+    const tasks = createBackgroundTasks();
+    const request = await signer.request(commandInteraction("slow"));
+
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let respondedAt: number | undefined;
+      const responding = handler(request, tasks).then(async (response) => {
+        respondedAt = Date.now();
+        return readResponse(response);
+      });
+      // 署名の検証はタイマーに依存しないので、コマンドの handler が呼ばれるまで実時間で待つ
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(delayBeforeCommandMs + SLOW_RENDER_MS + 1000);
+      const response = await responding;
+      await tasks.drain();
+
+      return {
+        response,
+        elapsedMs: (respondedAt ?? Number.POSITIVE_INFINITY) - startedAt,
+        edits: fetch.mock.calls.map(([url, init]) => ({
+          url: url instanceof Request ? url.url : url.toString(),
+          method: init?.method,
+          texts: textsOf(typeof init?.body === "string" ? JSON.parse(init.body) : undefined),
+        })),
+      };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  const ORIGINAL =
+    "https://discord.com/api/v10/webhooks/400000000000000001/command-token/messages/@original";
+
+  test("Suspense の中身が間に合わなければ、期限内に fallback で返信し、中身ができたら編集する", async () => {
+    const { response, elapsedMs, edits } = await run((_, { reply }) => reply(WithSuspense, {}));
+
+    expect({
+      type: response.type,
+      texts: textsOf(response),
+      inTime: elapsedMs < DISCORD_RESPONSE_LIMIT_MS,
+      edits,
+    }).toStrictEqual({
+      type: 4,
+      texts: ["見出し", "読み込み中"],
+      inTime: true,
+      edits: [{ url: ORIGINAL, method: "PATCH", texts: ["見出し", "中身"] }],
+    });
+  });
+
+  test("Suspense の外の描画が間に合わなければ、期限内に defer し、描画できたら編集する", async () => {
+    const { response, elapsedMs, edits } = await run((_, { reply }) => reply(WithoutSuspense, {}));
+
+    expect({ response, inTime: elapsedMs < DISCORD_RESPONSE_LIMIT_MS, edits }).toStrictEqual({
+      response: { type: 5, data: { flags: 0 } },
+      inTime: true,
+      edits: [{ url: ORIGINAL, method: "PATCH", texts: ["見出し", "中身"] }],
+    });
+  });
+
+  test("reply の前の処理で defer した後に Suspense の中身が遅れても、fallback の後に中身で編集する", async () => {
+    const { response, elapsedMs, edits } = await run(
+      async (_, { reply }) => {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        return reply(WithSuspense, {});
+      },
+      { delayBeforeCommandMs: 2500 },
+    );
+
+    expect({ response, inTime: elapsedMs < DISCORD_RESPONSE_LIMIT_MS, edits }).toStrictEqual({
+      response: { type: 5, data: { flags: 0 } },
+      inTime: true,
+      edits: [
+        { url: ORIGINAL, method: "PATCH", texts: ["見出し", "読み込み中"] },
+        { url: ORIGINAL, method: "PATCH", texts: ["見出し", "中身"] },
+      ],
+    });
   });
 });
