@@ -87,6 +87,8 @@ custom_id → instanceId / path / event を取り出す
     - 差し替えで待つのは、表示に出ている Suspense だけにする（中身ができた Suspense の fallback の中にあるものは、終わるのを待たず、終わっても編集しない）
     - 中身の中の Suspense の中身がすぐ失敗した場合は、Suspense では捕まえず外側の中身の失敗として伝わる（捕まえるのは ErrorBoundary）
   - 応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ
+  - 間に合わなかった中身は render が返った後も描画を続けるので、描画の状態（締め切り、使われた位置、間に合わなかった Suspense）は描画ごとに分ける。後の描画が始まった古い描画の続きは、使い捨ての Fiber で描画して state を残さない
+  - 描画の終わりのアンマウントでは、描画が終わっていない Suspense の中身にある state は残す（この後描画されうるため。ボタンを探す描画で遅れた中身が作った state もここに含まれる）
   - fallback で応答した後に中身の描画が失敗したら、fallback のまま onError に渡す（エラー表示を出したいときは中身を ErrorBoundary で包む）
   - コマンドの返信（renderMessage）でも、deadline と onUpdate を渡すと同じように差し替える
 - 開発時のチェックは `createDisact({ dev: true })` で切り替える（Workers には `NODE_ENV` が無いため）

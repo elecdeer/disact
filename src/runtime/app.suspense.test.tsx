@@ -358,6 +358,8 @@ const createLoader = () => {
     release: (...ids: string[]) => {
       for (const id of ids) gateOf(id).resolve();
     },
+    /** 中身の描画が終わるまで待つ（コンポーネントの中で使う） */
+    wait: (id: string) => gateOf(id).promise,
     /** 中身の描画を失敗させる */
     fail: (id: string, error: Error) => gateOf(id).reject(error),
     /** 次の描画から、中身が終わらないようにする */
@@ -873,5 +875,68 @@ describe("入れ子の Suspense", () => {
     await tasks.drain();
 
     expect(onUpdate.mock.calls.map(([updated]) => textsOf(updated))).toStrictEqual([["o"]]);
+  });
+});
+
+describe("ボタンを探す描画と応答の描画をまたぐ Suspense の中身", () => {
+  test("両方の描画で中身が遅れても、中身の中の state を失わない", async () => {
+    const loader = createLoader();
+    loader.release("c0");
+    /** 中身の描画を少し遅らせる */
+    const Delay = async (props: { children?: DisactNode }): Promise<DisactNode> => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return props.children;
+    };
+    const Counter = async (props: { gate: string }): Promise<DisactNode> => {
+      const [n, setN] = useState(0);
+      await loader.wait(props.gate);
+      return (
+        <>
+          <TextDisplay>{`n ${n}`}</TextDisplay>
+          <ActionRow>
+            <Button onClick={() => setN((value) => value + 5)}>増やす</Button>
+          </ActionRow>
+        </>
+      );
+    };
+    const Keeper = defineView("keeper", () => {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <Suspense fallback={<TextDisplay>読み込み中</TextDisplay>}>
+            <Delay>
+              <Counter gate={`c${count}`} />
+            </Delay>
+          </Suspense>
+          <ActionRow>
+            <Button onClick={() => setCount((c) => c + 1)}>更新</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const rest = createRecordingFetch();
+    const app = trackResponses(
+      createDisact({ views: [Keeper], rest: { fetch: rest.fetch }, deferAfterMs: 600 }),
+      rest,
+    );
+    const message = await app.renderMessage(Keeper, {});
+    const increased = messageOf(await app.dispatchComponent(press(message, "増やす")));
+    // ボタンを探す描画（count 0）でも、応答の描画（count 1）でも、中身が期限に間に合わない
+    loader.hold("c0");
+    const tasks = createBackgroundTasks();
+
+    const response = await app.dispatchComponent(press(increased, "更新"), tasks);
+    loader.release("c0", "c1");
+    await tasks.drain();
+
+    expect({
+      increased: textsOf(increased),
+      initial: textsOf(response),
+      edits: rest.bodies.map(textsOf),
+    }).toStrictEqual({
+      increased: ["n 5"],
+      initial: ["読み込み中"],
+      edits: [["n 5"]],
+    });
   });
 });

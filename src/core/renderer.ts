@@ -61,6 +61,37 @@ interface QueuedUpdate {
 const DEFAULT_MAX_RENDER_PASSES = 25;
 
 /**
+ * 1 回の描画の状態。
+ * 期限に間に合わなかった Suspense の中身は render が返った後も描画を続けるので、
+ * ほかの描画の状態に混ざらないよう描画ごとに分ける。
+ */
+interface Pass {
+  readonly options: RenderOptions;
+  /** この描画で使われたコンポーネントの位置 */
+  readonly visited: Set<string>;
+  /** この描画で期限に間に合わなかった Suspense */
+  readonly pending: { readonly suspense: PendingSuspense; readonly prefix: string }[];
+  /** 後の描画が始まったか。古い描画の続きの結果は使われない */
+  superseded: boolean;
+}
+
+/**
+ * 描画の状態を作る。
+ */
+const createPass = (options: RenderOptions): Pass => ({
+  options,
+  visited: new Set(),
+  pending: [],
+  superseded: false,
+});
+
+/**
+ * key の位置が、描画が終わっていない Suspense の中身の中にあるか判定する。
+ */
+const isInPending = (pass: Pass, key: string): boolean =>
+  pass.pending.some(({ prefix }) => key === prefix || key.startsWith(`${prefix}/`));
+
+/**
  * JSX のツリーを描画し、host 要素と文字列だけのツリーにする。
  * hook の state を描画をまたいで保持するので、1 回の interaction につき 1 つ作る。
  */
@@ -86,9 +117,8 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   /** まだ復元に使える保存済み state。一度アンマウントされた位置のものは消す */
   const restorable = new Map(Object.entries(options.state ?? {}));
   let queue: QueuedUpdate[] = [];
-  let visited = new Set<string>();
-  let pass: RenderOptions = {};
-  let pending: { suspense: PendingSuspense; prefix: string }[] = [];
+  /** 最後に始めた描画 */
+  let current = createPass({});
   const now = options.now ?? (() => Date.now());
   const warn = options.onWarning ?? ((message: string) => console.warn(message));
 
@@ -113,11 +143,12 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   };
 
   /**
-   * 最後の描画で使われなかったコンポーネントの state を捨てる。
+   * 描画で使われなかったコンポーネントの state を捨てる。
+   * 描画が終わっていない Suspense の中身にあるものは、この後描画されうるので残す。
    */
-  const unmountUnvisited = (): void => {
+  const unmountUnvisited = (pass: Pass): void => {
     for (const key of fibers.keys()) {
-      if (!visited.has(key)) {
+      if (!pass.visited.has(key) && !isInPending(pass, key)) {
         fibers.delete(key);
         restorable.delete(key);
       }
@@ -131,9 +162,25 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     path: NodePath,
     type: FunctionComponent<never>,
     contexts: ContextValues,
+    pass: Pass,
   ): Fiber => {
     const key = path.map((segment) => segment.id).join("/");
-    visited.add(key);
+    if (pass.superseded) {
+      // 古い描画の続きは結果を使わないので、state を残さないよう使い捨ての Fiber で描画する
+      const restored = restorable.get(key);
+      return {
+        key,
+        path,
+        type,
+        slots: [],
+        cursor: 0,
+        contexts,
+        restore: (index) => restored?.[index],
+        warn: undefined,
+        enqueue: () => {},
+      };
+    }
+    pass.visited.add(key);
     const existing = fibers.get(key);
     if (existing !== undefined && existing.type === type) {
       existing.contexts = contexts;
@@ -168,14 +215,15 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     prefix: string,
     contexts: ContextValues,
     dynamic: boolean,
+    pass: Pass,
   ): Promise<RenderedNode[]> => {
     if (!Array.isArray(children)) {
-      return renderItem(children, path, prefix, 0, contexts);
+      return renderItem(children, path, prefix, 0, contexts, pass);
     }
     const list: readonly unknown[] = children;
     checkKeys(list, path, dynamic || !isStaticChildren(list), options);
     const parts = await settleAll(
-      list.map((child, index) => renderItem(child, path, prefix, index, contexts)),
+      list.map((child, index) => renderItem(child, path, prefix, index, contexts, pass)),
     );
     return parts.flat();
   };
@@ -189,6 +237,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     prefix: string,
     index: number,
     contexts: ContextValues,
+    pass: Pass,
   ): Promise<RenderedNode[]> => {
     if (item === null || item === undefined || typeof item === "boolean") return [];
     if (typeof item === "string" || typeof item === "number" || typeof item === "bigint") {
@@ -199,11 +248,11 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     }
     if (Array.isArray(item)) {
       // 子の中に書いた配列（{items.map(...)}）は要素数が変わりうる
-      return renderList(item, path, `${prefix}${index}.`, contexts, true);
+      return renderList(item, path, `${prefix}${index}.`, contexts, true, pass);
     }
     if (isElement(item)) {
       const id = item.key === null ? `${prefix}${index}` : `${prefix}k:${item.key}`;
-      return renderElement(item, [...path, { name: componentName(item), id }], contexts);
+      return renderElement(item, [...path, { name: componentName(item), id }], contexts, pass);
     }
     throw new DisactError(`描画できない値です: ${describe(item)}`, path);
   };
@@ -215,18 +264,19 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     element: DisactElement,
     path: NodePath,
     contexts: ContextValues,
+    pass: Pass,
   ): Promise<RenderedNode[]> => {
     const contentPath: NodePath = [...path, { name: "$content", id: "$content" }];
     const fallbackPath: NodePath = [...path, { name: "$fallback", id: "$fallback" }];
-    const content = renderList(propOf(element, "children"), contentPath, "", contexts, false);
+    const content = renderList(propOf(element, "children"), contentPath, "", contexts, false, pass);
     const renderFallback = () =>
-      renderList(propOf(element, "fallback"), fallbackPath, "", contexts, false);
+      renderList(propOf(element, "fallback"), fallbackPath, "", contexts, false, pass);
     // lookup では、fallback に置いたボタンも探せるよう常に fallback を描画する
-    const lookup = pass.mode === "lookup";
+    const lookup = pass.options.mode === "lookup";
 
     const timeout = propOf(element, "timeout");
     const limits = [
-      pass.deadline,
+      pass.options.deadline,
       typeof timeout === "number" ? now() + timeout : undefined,
     ].filter((deadline) => deadline !== undefined);
     const raced =
@@ -253,7 +303,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
         status = { kind: "failed", error };
       },
     );
-    pending.push({
+    pass.pending.push({
       suspense: { node, settled, status: () => status },
       prefix: contentPath.map((segment) => segment.id).join("/"),
     });
@@ -268,15 +318,16 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     element: DisactElement,
     path: NodePath,
     contexts: ContextValues,
+    pass: Pass,
   ): Promise<RenderedNode[]> => {
     const contentPath: NodePath = [...path, { name: "$content", id: "$content" }];
     try {
-      return await renderList(propOf(element, "children"), contentPath, "", contexts, false);
+      return await renderList(propOf(element, "children"), contentPath, "", contexts, false, pass);
     } catch (error) {
       // 失敗した子は描画しなかったものとして扱い、その state は保存しない
       const prefix = contentPath.map((segment) => segment.id).join("/");
-      for (const key of visited) {
-        if (key === prefix || key.startsWith(`${prefix}/`)) visited.delete(key);
+      for (const key of pass.visited) {
+        if (key === prefix || key.startsWith(`${prefix}/`)) pass.visited.delete(key);
       }
       const onError = propOf(element, "onError");
       if (typeof onError === "function") onError(error);
@@ -290,6 +341,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
         "",
         contexts,
         false,
+        pass,
       );
     }
   };
@@ -301,12 +353,13 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     element: DisactElement,
     path: NodePath,
     contexts: ContextValues,
+    pass: Pass,
   ): Promise<RenderedNode[]> => {
     const definition = getHostDefinition(element.type);
     if (definition !== undefined) {
       const slotNames = definition.slots ?? [];
       const [children, ...slotTrees] = await settleAll([
-        renderList(propOf(element, "children"), path, "", contexts, false),
+        renderList(propOf(element, "children"), path, "", contexts, false, pass),
         ...slotNames.map((name) =>
           renderList(
             propOf(element, name),
@@ -314,6 +367,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
             "",
             contexts,
             false,
+            pass,
           ),
         ),
       ]);
@@ -321,10 +375,10 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       return [{ kind: "host", definition, props: element.props, children, slots, path }];
     }
 
-    if (isErrorBoundary(element.type)) return renderBoundary(element, path, contexts);
-    if (isSuspense(element.type)) return renderSuspense(element, path, contexts);
+    if (isErrorBoundary(element.type)) return renderBoundary(element, path, contexts, pass);
+    if (isSuspense(element.type)) return renderSuspense(element, path, contexts, pass);
 
-    const fiber = fiberFor(path, element.type, contexts);
+    const fiber = fiberFor(path, element.type, contexts, pass);
     const hookCountBefore = fiber.slots.length;
     // 要素の型は props の型を消して保持しているため、ここで呼び出し可能な型に戻す
     const component = element.type as FunctionComponent<object>;
@@ -339,7 +393,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     const context = getProviderContext(element.type);
     const childContexts =
       context === undefined ? contexts : new Map(contexts).set(context, propOf(element, "value"));
-    return renderList(await result, path, "", childContexts, false);
+    return renderList(await result, path, "", childContexts, false, pass);
   };
 
   return {
@@ -348,13 +402,13 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
     render: async (root, renderOptions = {}) => {
       const maxPasses = options.maxRenderPasses ?? DEFAULT_MAX_RENDER_PASSES;
       applyQueue();
-      pass = renderOptions;
       for (let count = 0; count < maxPasses; count++) {
-        visited = new Set();
-        pending = [];
-        const tree = await renderList(root, [], "", new Map(), false);
+        current.superseded = true;
+        const pass = createPass(renderOptions);
+        current = pass;
+        const tree = await renderList(root, [], "", new Map(), false, pass);
         if (!applyQueue()) {
-          unmountUnvisited();
+          unmountUnvisited(pass);
           return tree;
         }
       }
@@ -379,15 +433,12 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       // 描画が終わっていない Suspense の中身は、まだ state を復元していないので、保存済みの値を引き継ぐ
       for (const [key, states] of restorable) {
         if (result[key] !== undefined) continue;
-        const inPending = pending.some(
-          ({ prefix }) => key === prefix || key.startsWith(`${prefix}/`),
-        );
-        if (inPending) result[key] = states;
+        if (isInPending(current, key)) result[key] = states;
       }
       return result;
     },
 
-    pending: () => pending.map(({ suspense }) => suspense),
+    pending: () => current.pending.map(({ suspense }) => suspense),
   };
 };
 

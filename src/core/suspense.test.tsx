@@ -166,6 +166,83 @@ describe("Suspense", () => {
   });
 });
 
+describe("描画をまたいで続く Suspense の中身", () => {
+  test("前の描画で遅れた中身の中の Suspense は、次の描画の pending に混ざらない", async () => {
+    const outer = Promise.withResolvers<void>();
+    const { Slow: Inner } = createSlow();
+    const Outer = async (): Promise<DisactNode> => {
+      await outer.promise;
+      return (
+        <Suspense fallback={<TextDisplay>内側 読み込み中</TextDisplay>}>
+          <Inner />
+        </Suspense>
+      );
+    };
+    const renderer = createRenderer();
+    await renderer.render(
+      <Suspense fallback={<TextDisplay>読み込み中</TextDisplay>}>
+        <Outer />
+      </Suspense>,
+      { deadline: Date.now() },
+    );
+
+    await renderer.render(<TextDisplay>次の描画</TextDisplay>, { deadline: Date.now() });
+    outer.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(renderer.pending()).toStrictEqual([]);
+  });
+
+  test("前の描画で遅れた中身が作った state は、次の描画でまだ読み込み中なら消さない", async () => {
+    const gate = Promise.withResolvers<void>();
+    const SlowCounter = async (): Promise<DisactNode> => {
+      const [count] = useState(0);
+      await gate.promise;
+      return <TextDisplay>{count}</TextDisplay>;
+    };
+    const state = { "0/$content/0/0": { "0": 7 } };
+    const renderer = createRenderer({ state });
+    const root = (
+      <Suspense timeout={0} fallback={<TextDisplay>読み込み中</TextDisplay>}>
+        <AfterTick>
+          <SlowCounter />
+        </AfterTick>
+      </Suspense>
+    );
+
+    await renderer.render(root);
+    // 前の描画の AfterTick が終わり、SlowCounter が state を持った状態で読み込みを続ける
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await renderer.render(root);
+    const snapshot = renderer.snapshot();
+    gate.resolve();
+
+    expect(snapshot).toStrictEqual(state);
+  });
+
+  test("前の描画で遅れた中身の state は、今の表示に無ければ保存しない", async () => {
+    const state = { "0/$content/0/0": { "0": 7 } };
+    const renderer = createRenderer({ state });
+    const Counter = (): DisactNode => {
+      const [count] = useState(0);
+      return <TextDisplay>{count}</TextDisplay>;
+    };
+
+    await renderer.render(
+      <Suspense timeout={0} fallback={<TextDisplay>読み込み中</TextDisplay>}>
+        <AfterTick>
+          <Counter />
+        </AfterTick>
+      </Suspense>,
+    );
+    await renderer.render(<TextDisplay>Suspense の無い表示</TextDisplay>);
+    // 前の描画の中身が、次の描画の後に Counter を描画する
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(renderer.snapshot()).toStrictEqual({});
+  });
+});
+
 /**
  * 子の描画を 1 回分遅らせる（子の state の復元が、応答の時点ではまだ行われない状況を作る）。
  */
