@@ -1,10 +1,11 @@
+import { type APIStringSelectComponent, ComponentType } from "discord-api-types/v10";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { ActionRow, TextDisplay, useState } from "../index.ts";
 import { createDisact } from "../runtime/app.ts";
 import { defineView } from "../runtime/view.ts";
 import { createTestSession, type TestSession } from "../testing/index.ts";
 import { ConfirmButton } from "./confirm-button.tsx";
-import { AsyncPagedSelect, PagedSelect } from "./paged-select.tsx";
+import { AsyncPagedSelect, PagedMultiSelect, PagedSelect } from "./paged-select.tsx";
 
 interface Fruit {
   readonly id: string;
@@ -86,6 +87,136 @@ describe("PagedSelect", () => {
     const session = await createTestSession(app, Small, {});
 
     expect(session.message.components.map((c) => c.type)).toStrictEqual([1]);
+  });
+});
+
+describe("PagedMultiSelect", () => {
+  /**
+   * 表示中のセレクトメニューの設定と、選択状態の選択肢の value を取り出す。
+   */
+  const multiState = (session: TestSession) => {
+    const select = session.message.components
+      .flatMap((row) => (row.type === ComponentType.ActionRow ? row.components : []))
+      .find(
+        (component): component is APIStringSelectComponent =>
+          component.type === ComponentType.StringSelect,
+      );
+    if (select === undefined) throw new Error("StringSelect が見つかりません");
+    return {
+      placeholder: select.placeholder,
+      maxValues: select.max_values,
+      disabled: select.disabled === true,
+      defaults: select.options.filter((o) => o.default === true).map((o) => o.value),
+    };
+  };
+
+  const createPicker = (maxValues?: number) =>
+    defineView("multi", () => {
+      const [selected, setSelected] = useState<string[]>([]);
+      return (
+        <>
+          <TextDisplay>選択: {selected.join(",")}</TextDisplay>
+          <PagedMultiSelect
+            items={FRUITS}
+            pageSize={10}
+            placeholder="果物"
+            maxValues={maxValues}
+            getValue={(fruit) => fruit.id}
+            getLabel={(fruit) => fruit.name}
+            value={selected}
+            onChange={(values) => setSelected([...values])}
+          />
+        </>
+      );
+    });
+
+  test("ほかのページの選択を残したまま、表示中のページの選択だけを置き換える", async () => {
+    const Picker = createPicker();
+    const app = createDisact({ views: [Picker] });
+    const session = await createTestSession(app, Picker, {});
+
+    await session.select(["f1", "f3"]);
+    await session.click("▶");
+    await session.select(["f12"]);
+    const secondPage = multiState(session);
+    await session.click("◀");
+    await session.select(["f3", "f5"]);
+
+    expect({ secondPage, texts: session.texts(), first: multiState(session) }).toStrictEqual({
+      secondPage: {
+        placeholder: "果物（2/3・3 件選択中）",
+        maxValues: 10,
+        disabled: false,
+        defaults: ["f12"],
+      },
+      texts: ["選択: f3,f12,f5"],
+      first: {
+        placeholder: "果物（1/3・3 件選択中）",
+        maxValues: 10,
+        disabled: false,
+        defaults: ["f3", "f5"],
+      },
+    });
+  });
+
+  test("表示中のページの選択をすべて外せる", async () => {
+    const Picker = createPicker();
+    const app = createDisact({ views: [Picker] });
+    const session = await createTestSession(app, Picker, {});
+
+    await session.select(["f1"]);
+    await session.select([]);
+
+    expect({
+      texts: session.texts(),
+      min: JSON.stringify(session.message.components),
+    }).toMatchObject({
+      texts: ["選択: "],
+      min: expect.stringContaining('"min_values":0'),
+    });
+  });
+
+  test("maxValues からほかのページの選択数を引いた数だけ、表示中のページで選べる", async () => {
+    const Picker = createPicker(3);
+    const app = createDisact({ views: [Picker] });
+    const session = await createTestSession(app, Picker, {});
+
+    await session.select(["f1"]);
+    await session.click("▶");
+    const partial = multiState(session);
+    await session.select(["f10", "f11"]);
+    await session.click("▶");
+    const full = multiState(session);
+
+    expect({ partial, full }).toStrictEqual({
+      partial: {
+        placeholder: "果物（2/3・1 件選択中）",
+        maxValues: 2,
+        disabled: false,
+        defaults: [],
+      },
+      full: { placeholder: "果物（3/3・3 件選択中）", maxValues: 1, disabled: true, defaults: [] },
+    });
+  });
+
+  test("解除のボタンで、すべてのページの選択を外す", async () => {
+    const Picker = createPicker();
+    const app = createDisact({ views: [Picker] });
+    const session = await createTestSession(app, Picker, {});
+    const initialDisabled = JSON.stringify(session.message.components).includes(
+      '"label":"選択を解除（0）","disabled":true',
+    );
+
+    await session.select(["f1"]);
+    await session.click("▶");
+    await session.select(["f12"]);
+    await session.click("選択を解除（2）");
+
+    expect({ initialDisabled, texts: session.texts(), state: multiState(session) }).toStrictEqual({
+      initialDisabled: true,
+      texts: ["選択: "],
+      state: { placeholder: "果物（2/3）", maxValues: 10, disabled: false, defaults: [] },
+    });
   });
 });
 

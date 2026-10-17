@@ -191,6 +191,8 @@ export {
   AsyncPagedSelect,
   type AsyncPagedSelectProps,
   type LoadedPage,
+  PagedMultiSelect,
+  type PagedMultiSelectProps,
   PagedSelect,
   type PagedSelectProps,
 } from "./ui/paged-select.tsx";
