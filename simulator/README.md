@@ -44,13 +44,15 @@ Discord API のモックとして動き、disact で作った Bot をブラウ�
 
 ## 対応している Discord API
 
-| エンドポイント                                      | 用途                                      |
-| --------------------------------------------------- | ----------------------------------------- |
-| `PUT /applications/{id}/commands`（guild 単位も可） | コマンドの登録                            |
-| `PATCH /webhooks/{id}/{token}/messages/@original`   | 元のメッセージの編集                      |
-| `DELETE /webhooks/{id}/{token}/messages/@original`  | 元のメッセージの削除                      |
-| `POST /webhooks/{id}/{token}`                       | 追加のメッセージ                          |
-| `POST /interactions/{id}/{token}/callback`          | Gateway で受け取った interaction への応答 |
+| エンドポイント                                      | 用途                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------- |
+| `PUT /applications/{id}/commands`（guild 単位も可） | コマンドの登録                                                            |
+| `PATCH /webhooks/{id}/{token}/messages/@original`   | 元のメッセージの編集                                                      |
+| `DELETE /webhooks/{id}/{token}/messages/@original`  | 元のメッセージの削除                                                      |
+| `POST /webhooks/{id}/{token}`                       | 追加のメッセージ                                                          |
+| `POST /interactions/{id}/{token}/callback`          | Gateway で受け取った interaction への応答と、添付ファイルのある最初の応答 |
+
+メッセージの作成・編集は、添付ファイルのある `multipart/form-data`（`payload_json` と `files[n]`）も受け付けます。添付ファイルはシミュレータのメモリに保存して `/attachments/<id>/<ファイル名>` で配信し、本物の Discord と同じく、components の `attachment://<ファイル名>` をその URL に置き換えます。Thumbnail と MediaGallery は画像を表示し、File はダウンロードのリンクにします。保存した添付ファイルは、シミュレータを再起動するまで残ります。
 
 ## 環境変数
 
