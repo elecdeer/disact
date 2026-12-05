@@ -1,0 +1,187 @@
+# disact 設計メモ
+
+実装前に決めた設計方針をまとめる。実装で方針を変えた場合はこのファイルも更新する。
+
+## 基本モデル
+
+- 主なターゲットは Cloudflare Workers / Durable Objects 上の HTTP Interactions。Node.js でも動く
+- コンポーネントツリーはメモリに常駐させない。interaction が来るたびに、保存した props/state からツリーを描画し直す
+- handler（`onClick` など）のクロージャは保存しない。描画が props/state から決定的に決まるので、再描画すれば同じ handler が得られる
+- handler はツリー上の位置（path）で特定し、path を custom_id に入れる
+- React には依存しない。独自の `jsxImportSource` と軽量なレンダラーを持つ
+
+## ランタイム非依存
+
+- Cloudflare Workers と Node.js の常駐サーバーの両方で動かす。特定ランタイムへのロックインはオプションにする
+- core（`disact`）は Web 標準の API（`fetch` / `Request` / `Response` / `crypto.subtle`）だけを使い、ランタイム固有の import をしない
+- ランタイム固有の処理は subpath のアダプタに分ける（例: `disact/cloudflare` に Durable Object の store、`disact/node` に `node:http` との接続）
+- interaction の受け取り方と応答の返し方を分離する
+  - HTTP Interactions: 応答を HTTP レスポンスとして返す
+  - Gateway（Node の常駐 Bot など）: interaction オブジェクトを受け取り、応答は REST の callback エンドポイントに送る
+- 常駐サーバーではメモリ上の store だけで完結できるようにする（外部ストレージを必須にしない）
+- `waitUntil` は注入する。常駐サーバーでは Promise を追跡し、終了時に待てるようにする
+
+## 1 interaction の流れ
+
+```
+custom_id → instanceId / path / event を取り出す
+→ props/state を復元
+→ 描画して path の handler を見つける（lookup）
+→ handler を実行（setState はキューに積む）
+→ 更新を適用して再描画
+→ type 7 UPDATE_MESSAGE で応答
+→ state を保存
+```
+
+## JSX とコンポーネント
+
+- Discord の部品（`Button` / `ActionRow` / `Container` など）は関数コンポーネントではなく **host 要素**にする
+  - 小文字タグではなく、型付きの定数として export する（`export const Button: HostComponent<ButtonProps>`）
+  - シリアライズ、上限の検証、置き場所の検証、handler ID の割り当てはレンダラーがまとめて行う
+  - Discord の新しい部品のための逃げ道として `<Raw>` と `createHost()` を用意する
+- **ラベルは children で書く**（`<Button>+1</Button>`）。children に置けるのは文字列と数値だけで、連結して label にする
+- **文字列の子はデフォルトで Markdown エスケープする**。Markdown として解釈させるときは `mdText` タグ付きテンプレートで明示する
+  - 実行時には JSX のリテラル文字列と `{}` で埋め込んだ値を区別できないため、リテラルもエスケープ対象になる（React で文字列中の `<b>` がタグにならないのと同じ）
+  - `mdText` はリテラル部分をそのまま、埋め込んだ値をエスケープして連結する。信頼できる文字列をそのまま使うときは `rawMarkdown()` を使う
+  - タグ名を `md` にしないのは、Prettier / oxfmt が `md` `markdown` タグのテンプレートを Markdown として整形し、実行時の文字列が変わってしまうため
+- TextDisplay の中では、書式を要素でも書ける（`mdText` と混ぜて使える）
+  - HTML に対応するものは小文字のタグ（`b` `i` `u` `s` `code` `pre` `a` `h1`〜`h3` `blockquote` `ul` `ol` `li` `br`）。JSX ランタイムがタグ名を書式の host コンポーネントに置き換え、型は `JSX.IntrinsicElements` で付ける。一覧に無いタグは型エラーで、実行時もエラーにする
+  - Discord 固有のものはコンポーネント（`Spoiler` `Subtext` `Mention` `Timestamp` `CustomEmoji`）
+  - 書式の要素は host の定義に Markdown への書き出し方を持ち、TextDisplay が子を順に連結する。中の文字列はこれまでどおりエスケープする
+  - 行単位の書式（見出し・subtext・引用・リスト・コードブロック）は、行の途中に置かれたら改行してから書く。リストの項目が複数行になるときは、2 行目以降を記号の幅だけ字下げする（入れ子のリスト）
+  - TextDisplay の子の型は要素を許すので、書式でない要素（Button など）を置いたら描画時にエラーにする
+- ボタンや選択肢のラベルは Markdown として表示されないので、エスケープしない
+- `allowed_mentions` はデフォルトで何も許可しない
+- メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける
+- リストを描画するときは `key` を必須にする（開発時に警告）。path には index ではなく key を使い、データが変わったときに別の要素の handler を誤って実行しないようにする
+
+## レンダラーと hooks
+
+- async コンポーネントは**どの階層でも**使える。兄弟のコンポーネントは `Promise.all` で並列に描画する
+- **hook は最初の `await` より前に呼ぶ**。コンポーネントの同期的な部分が終わった時点で hook の文脈を閉じ、`await` の後に hook を呼んだら実行時エラーにする
+- スケジューラは持たない。handler の Promise が settle するまでを1つのトランザクションとし、その間の setState は batch する
+- render 中の setState は dirty フラグを立て、ツリー全体を収束するまで描画し直す（回数に上限を設け、超えたらエラー）
+- Context（`createContext` / `useContext`）を v1 に含める
+- `<ErrorBoundary fallback onError>` で、子の描画中の例外（async コンポーネントの失敗を含む）を捕まえて fallback を描画する
+  - handler の中の例外や、描画結果の検証のエラーは対象外（React と同じ）
+  - 子は `$content`、fallback は `$fallback` という別の位置として描画し、失敗した子の state は保存しない
+  - 兄弟の並列描画は、すべての完了を待ってから最初の例外を投げる（失敗後も兄弟の描画が続いて state が残るのを防ぐため）
+- `<Suspense fallback timeout>` で、中身の描画が応答の締め切りに間に合わなければ fallback で応答し、中身ができたら webhook でメッセージを編集して差し替える
+  - 締め切りは、自動で defer するまでの時間から余裕（500 ミリ秒）を引いたもの。`timeout` を指定すると、それより早く fallback に切り替える
+  - 描画結果に Suspense のノードを残し、中身ができたらそのノードだけを差し替える（描画し直さないので、データ取得が二重にならない）。シリアライズのときに、中身があれば中身、無ければ fallback に展開する
+  - 中身が 1 つできたら 200 ミリ秒だけ他を待ち、まとめて編集する
+  - 応答や編集のシリアライズの時点で中身ができていれば、その中身を入れて送り、同じ内容の編集は送らない（描画後の保存の間に中身ができる場合など）
+  - 中身を待つ間に、別の操作（fallback のボタンなど）で表示が変わっていたら、古い表示で上書きしないよう編集をやめる
+    - store の view: 保存の revision が競合したらやめる
+    - inline の view: サーバーに最新の表示の記録が無いので、編集の前に `GET @original` で今のメッセージを取得し、custom_id（state を含む）を比べて、この操作の流れで表示したもののどれとも違えばやめる。components の JSON は Discord が `id` などを補うので、custom_id だけを比べる
+      - 比べる相手は、送ったメッセージと、それ以前に表示されていたもの（ボタンの操作なら操作される前のメッセージ、コマンドの返信なら defer した直後の部品の無いもの）。自分の応答や編集が Discord にまだ反映されていない間は、それ以前の表示が返ってくるため
+      - 別の操作で変わった表示は、state が違うので custom_id がどれとも一致しない（ただし、別の操作の結果が以前と同じ state なら区別できない）
+    - inline の view でも、操作できる部品（custom_id）が無いメッセージは別の操作で変わりえないので、取得しない（API の呼び出しを減らすため）
+    - 制約: inline の view では、取得と編集の間（数十ミリ秒）に割り込んだ操作は検出できない。確実に防ぎたい場合は `storage: "store"` を使う
+    - コマンドの返信（renderMessage）では `fetchCurrent` を渡したときだけ確かめる。`createInteractionHandler` は `GET @original` を渡す
+  - `createInteractionHandler` は、defer した後の返信（fallback）の編集と中身での編集を、送った順に 1 つずつ送る（並行すると後の編集が先に反映され、fallback で上書きされうるため）
+  - 差し替えの編集や取得が失敗したら onError に渡すだけにし、本人にエラーのメッセージは送らない（操作の結果は最初の応答で反映済みのため）。表示は fallback のまま残る
+  - handler を探す描画（lookup）では fallback も描画し、中身は同じ締め切りまで待つ。押されたボタンが見つからず、読み込み中の中身があれば、その完了を待ってから探し直す
+    - 中身の中にある Suspense は、外側の中身ができてから登録されるので、見つかるか読み込み中のものが無くなるまで繰り返す
+  - 入れ子の Suspense では、外側の中身ができたら、その中の内側の Suspense の中身を同じように待って差し替える
+    - 差し替えで待つのは、表示に出ている Suspense だけにする（中身ができた Suspense の fallback の中にあるものは、終わるのを待たず、終わっても編集しない）
+    - 中身の中の Suspense の中身がすぐ失敗した場合は、Suspense では捕まえず外側の中身の失敗として伝わる（捕まえるのは ErrorBoundary）
+  - 応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ
+  - 間に合わなかった中身は render が返った後も描画を続けるので、描画の状態（締め切り、使われた位置、間に合わなかった Suspense）は描画ごとに分ける。後の描画が始まった古い描画の続きは、使い捨ての Fiber で描画して state を残さない
+  - 描画の終わりのアンマウントでは、描画が終わっていない Suspense の中身にある state は残す（この後描画されうるため。ボタンを探す描画で遅れた中身が作った state もここに含まれる）
+  - fallback で応答した後に中身の描画が失敗したら、fallback のまま onError に渡す（エラー表示を出したいときは中身を ErrorBoundary で包む）
+  - コマンドの返信（renderMessage）でも、deadline と onUpdate を渡すと同じように差し替える
+- 開発時のチェックは `createDisact({ dev: true })` で切り替える（Workers には `NODE_ENV` が無いため）
+
+## インタラクション
+
+- view ごとに `access: "invoker" | "anyone" | (interaction) => boolean` を指定できる。**既定は `"invoker"`**。権限のない人が操作したら ephemeral で拒否を返す
+- select は**制御コンポーネント**にする（`value` と `onSelect`）。`value` を省略した場合は、ライブラリが内部の state で直前の選択を保持する
+- handler の引数 `e` に、操作したユーザー・メンバー・guild・locale などを入れる。描画中は `useInteraction()` で同じ情報を取得できる。UserSelect などの値は解決済みのオブジェクトで渡す
+- instance ID は初回の描画時に短いランダム ID を生成する（初回応答の時点ではメッセージ ID が無いため）。custom_id、store のキー、DO の `idFromName` に使う
+- handler で例外が出た場合は ephemeral で汎用のエラーを返し、`onError` に渡す。state は保存しない
+- view のバージョン不一致や state の欠落は、ephemeral で「期限切れ」と返し、可能ならコンポーネントを disabled にして描画し直す
+
+## state の保存
+
+- props/state は `JsonValue` に限定する
+- 初期値と同じ state は保存しない（custom_id に収まる量を増やすため）。復元時に見つからない state は初期値を計算し直す
+  - そのため、`useState` の初期値は props だけから決まる値にする必要がある。時刻や乱数、`useInteraction()` の情報（操作したユーザーなど）に依存させてはいけない
+  - 開発時は初期化関数を 2 回呼び、結果が違えば警告する（interaction への依存は検出できない）
+- props と state の保存先は view ごとに `defineView({ storage })` で明示する
+  - `"inline"`（既定）: custom_id に埋め込む。収まらなければエラーにする（暗黙的に store へ移すと、外部ストレージへの依存が定義から読み取れず、データ量しだいで動作が変わるため）
+  - `"store"`: `StateStore` に保存し、custom_id には参照だけを入れる。`createDisact` に store が無ければ登録時にエラーにする
+- custom_id の形式は `d3<i|r>:<view>:<version><handler><data>`
+  - 形式のバージョンと種類（i: 埋め込み、r: store の参照）を先頭にまとめる。handler は base32768 の 2 文字（漢字かハングル）で version に使える英数字と区別できるので、前後に区切りを入れない
+  - Discord は custom_id の 100 文字の上限をコードポイントで数え、日本語や絵文字もそのまま往復する（実機で確認済み）。そのため 1 文字に多くの情報を詰める
+  - 埋め込む snapshot は `[props, 位置, 番号, 値, 番号, 値, 位置, …]` の平らな配列にする。state のキー（"0/1" のような位置と "0" のようなフックの番号）を文字列のまま入れると長いため。位置は "/" で区切った配列にし、整数の形の段だけ整数にする（key を含む段は文字列のまま残すので、元のキーに正確に戻せる）
+  - 埋め込む snapshot は CBOR（cborg）にして、base32768（CJK 統合漢字・拡張 A・ハングル音節の範囲を使い、1 文字に 15 ビット）で文字列にする。base64 の JSON と比べて約 3 分の 1 の長さになる
+  - 使う文字は Unicode の正規化（NFC）で変わらない範囲に限る
+  - handler の識別子は、位置とイベント名の FNV-1a ハッシュを base32768 の 2 文字（30 ビット）にしたもの
+  - view の名前とバージョンは、デバッグしやすいよう英数字のまま残す
+- `StateStore` は差し替え可能にする（memory / Durable Object / KV など）。version による compare-and-set を持つ
+- Durable Object 版（`disact/cloudflare`）は instance ID ごとに 1 つの DO を使う。revision の比較と保存を DO の中で行うので、同時に来た保存のうち片方だけが成功する
+  - 競合した操作には「もう一度お試しください」と返す。操作全体を DO の中で直列に処理する方式は、必要になったら検討する
+  - DO との受け渡しは JSON 文字列にする（再帰型の JsonValue を RPC の型に通すと型推論が深くなりすぎるため）
+  - `ttlMs` を指定すると、最後の保存から一定時間後に alarm で削除する
+
+## 応答と時間制限
+
+- handler や描画が遅い場合は自動で defer（type 5 / 6）し、続きを `waitUntil` で処理して webhook の PATCH で更新する
+- `flush()` で途中経過を明示的に表示できる。1回目は通常の応答、2回目以降は webhook の PATCH になる
+- `waitUntil`、`now()` は注入できるようにし、テストで制御できるようにする
+
+## modal
+
+- Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
+- `defineModal<Props, Values>(name, (props, fields) => <Modal title>…</Modal>, { schema })` で中身を JSX で書く
+  - 第 2 引数の型付きの入力欄（`TextInput` / `StringSelect` / `UserSelect` / `RoleSelect` / `MentionableSelect` / `ChannelSelect` / `FileUpload` / `RadioGroup` / `CheckboxGroup` / `Checkbox`）は、`name` が `Values` のキーに制約され、値の型と `required` も型チェックされる。`fieldsFor<Values>()` でも同じものを作れる
+  - 入力欄は `label` / `description` を自分で持ち、Discord の Label で包んで出力する（`<Label>` で包む書き方より短く、型も付けやすいため）
+  - 入力欄の置き忘れだけは型で検出できないため、開発時は Proxy で検出する。Standard Schema を渡した場合は submit 時に検証し、失敗したら reject する
+  - 入力欄の custom_id は `name` そのもの。submit 時に modal を描画し直す必要はない
+- 親の view では `useModal(Modal, { onSubmit: (values, props, { reject }) => … })` で受け取り、handler の中で `open(props)` する
+  - open に渡した props は useModal の内部の state として保存する。modal の custom_id には view の state と同じ payload（埋め込みか store の参照）を入れ、submit 時に view を復元する
+  - submit 時に useModal を見つけるため、hook の位置から ID を作る `useId` を使う
+  - interaction の情報と modal の登録先は 1 つの内部 Context でまとめて渡す（Provider の段数を増やすと state の保存キーが長くなるため）
+- `open()` は最初の応答より前に呼ぶ必要がある（`flush()` や自動 defer の後はエラー）
+- open と同時に変えた state は保存するが、modal で応答するのでメッセージの表示は submit まで変わらない
+- `reject(msg)` は理由を ephemeral で返し、state は変えない
+
+## テスト用ライブラリ（`disact/testing`）
+
+- `renderView(View, props, options)` で view を描画し、react-testing-library のように表示内容で部品を探して操作・検証できる
+  - 最初の描画は、本物の reply と同じくスラッシュコマンドの interaction（実行したのは `invoker`）を渡して行う。`useInteraction()` で実行したユーザーが取れる。`invoker: null` ならコマンドへの応答でないメッセージとして描画する
+  - `screen`: `getByText` / `queryByText` / `findByText`、`getButton` / `findButton`、`getSelect`、`texts()`、`ephemerals()`、`modal`、`debug()`
+  - `user`: `click` / `select` / `submitModal` / `closeModal`。応答が返った時点で戻り、その後の更新は `findBy...` か `settle()` で待つ
+  - 見つからなければ、`debug()` の出力（メッセージの構造）を含めた例外にする
+- Discord REST のモック（`createMockRest`）を内蔵し、webhook での編集（Suspense・flush・defer の後の更新）や本人にだけ見えるメッセージも、実際と同じ流れで画面に反映する。シミュレータでも使い回す
+- 低レベルの `createTestSession` と、interaction を組み立てる関数も引き続き提供する
+
+## シミュレータ（`simulator/`）
+
+- Discord API のモックと、React + Tailwind CSS の UI からなる（詳しくは simulator/README.md）
+- サーバーは Vite のプラグインとして実装し、開発サーバー（`vp dev`）とプレビューサーバー（`vp preview`）のミドルウェアで動かす。別のサーバーや tsx を用意せずに済み、サーバー側のコードを変えると Vite が再起動する
+- Bot とは HTTP で接続する。シミュレータが署名した interaction を Bot の Interactions Endpoint に送り、Bot は本番と同じコードのまま、公開鍵と `rest.baseUrl` だけを差し替える。Workers や Durable Object を含めて本番と同じ経路で動く
+- Bot が使う Discord API（コマンドの登録、webhook での編集・削除・追加のメッセージ、callback）を本物と同じパスで受ける
+- UI とのやり取りは oRPC にする。状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は event iterator で送り、操作は zod で検証してから処理する。操作するユーザーを切り替えられる
+- Markdown は marked で構文木にして React で描画する。Discord 独自の書式（`__` の下線・スポイラー・subtext・`>>>`・メンション・タイムスタンプ）は拡張で足し、Discord に無い書式（表・水平線・画像・HTML など）は無効にする
+- ログの JSON は shiki で色付けする（JSON の文法とテーマだけを読み込む）
+- ログは interaction（token）ごとにまとめ、関わったメッセージ（操作したもの・応答で作られたもの・編集されたもの）を記録して、メッセージから絞り込めるようにする
+- 本物の Discord に近づけるため、interaction の配送と Discord API の応答に遅延を入れられる。範囲からランダムに選び、実行中に変えられる。遅延が 0 のときは await せず、呼んだ時点で状態に反映する（テストを同期的に書けるようにするため）
+- 登録されたコマンドと遅延の設定は鍵と同じ場所に保存する。Vite はサーバー側のコードを変えると再起動するため、そのたびに登録し直さずに済むようにする
+- 選んでいるユーザー・チャンネルやパネルの大きさなど、画面の好みは localStorage に保存する
+- custom_id は `disact/testing` の `decodeCustomId` で解読し、view・バージョン・埋め込まれた props と state を表示する。ログの custom_id を押すか、メッセージの部品を右クリックするか、貼り付けて開く
+
+## 後回しにしたもの
+
+- リクエスト単位の `cache()`
+- lookup 時に対象の handler への経路だけを描画する最適化
+- 計装（ログ・トレース）の仕組み
+- スラッシュコマンドの定義と登録、i18n
+- modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
+
+## コーディング規約
+
+- 関数は `const` とアロー関数で書く（oxlint の `func-style` で強制）
+- class は避け、ファクトリ関数とクロージャで書く。`Error` の継承のように class が明らかに適している場合だけ使う
+- 戻り値が `never` の関数を制御フロー解析に効かせたい場合は、変数に関数型の注釈を明示する

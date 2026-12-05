@@ -1,0 +1,245 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  ActionRow,
+  Button,
+  Container,
+  defineModal,
+  defineView,
+  Modal,
+  mdText,
+  Option,
+  Section,
+  StringSelect,
+  Suspense,
+  TextDisplay,
+  Thumbnail,
+  useModal,
+  useInteraction,
+  useState,
+} from "../index.ts";
+import type { DisactNode } from "../core/element.ts";
+import { TEST_USER } from "./index.ts";
+import { renderView } from "./render-view.ts";
+
+const OTHER_USER = { ...TEST_USER, id: "100000000000000002", username: "other" };
+
+const Counter = defineView("counter", (props: { label: string }) => {
+  const [count, setCount] = useState(0);
+  return (
+    <>
+      <TextDisplay>
+        {props.label}: {count}
+      </TextDisplay>
+      <ActionRow>
+        <Button onClick={() => setCount((c) => c + 1)}>+1</Button>
+        <Button disabled={count === 0} onClick={() => setCount(0)}>
+          リセット
+        </Button>
+      </ActionRow>
+    </>
+  );
+});
+
+describe("renderView", () => {
+  test("表示内容でボタンを探して押し、表示の変化を確かめられる", async () => {
+    const { screen, user } = await renderView(Counter, { label: "回数" });
+
+    await user.click("+1");
+    await user.click(screen.getButton("+1"));
+
+    expect({
+      text: screen.getByText(/回数: \d/),
+      reset: screen.getButton("リセット").disabled,
+    }).toStrictEqual({ text: "回数: 2", reset: false });
+  });
+
+  test("見つからなければ、現在の表示を含めた例外にする", async () => {
+    const { screen } = await renderView(Counter, { label: "回数" });
+
+    expect(() => screen.getByText("存在しない")).toThrowError(
+      "テキスト 存在しない が見つかりません。\n\n回数: 0\n[ActionRow]\n  [Button secondary] +1\n  [Button secondary disabled] リセット",
+    );
+  });
+
+  test("無効なボタンは押せない", async () => {
+    const { user } = await renderView(Counter, { label: "回数" });
+
+    await expect(user.click("リセット")).rejects.toThrowError(
+      "ボタン リセット は無効になっています",
+    );
+  });
+
+  test("debug でメッセージの構造をテキストで確認できる", async () => {
+    const Layout = defineView("layout", () => (
+      <Container>
+        <TextDisplay>{mdText`## 見出し\n本文`}</TextDisplay>
+        <Section accessory={<Thumbnail url="https://example.com/a.png" />}>
+          <TextDisplay>説明</TextDisplay>
+        </Section>
+        <ActionRow>
+          <StringSelect placeholder="色" value={["red"]}>
+            <Option value="red">赤</Option>
+            <Option value="blue">青</Option>
+          </StringSelect>
+        </ActionRow>
+      </Container>
+    ));
+
+    const { screen } = await renderView(Layout, {});
+
+    expect(screen.debug()).toBe(
+      [
+        "[Container]",
+        "  ## 見出し",
+        "  本文",
+        "  [Section]",
+        "    説明",
+        "    accessory: [Thumbnail https://example.com/a.png]",
+        "  [ActionRow]",
+        '    [StringSelect "色"] 赤* / 青',
+      ].join("\n"),
+    );
+  });
+
+  test("セレクトメニューで値を選べる", async () => {
+    const Picker = defineView("picker", () => {
+      const [color, setColor] = useState("なし");
+      return (
+        <>
+          <TextDisplay>選択: {color}</TextDisplay>
+          <ActionRow>
+            <StringSelect placeholder="色" onSelect={([value]) => setColor(value ?? "なし")}>
+              <Option value="red">赤</Option>
+              <Option value="blue">青</Option>
+            </StringSelect>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(Picker, {});
+
+    await user.select("色", ["blue"]);
+
+    expect(screen.texts()).toStrictEqual(["選択: blue"]);
+  });
+
+  test("Suspense の差し替えを findByText で待てる", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Slow = async (): Promise<DisactNode> => {
+      await gate.promise;
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Report = defineView("report", () => (
+      <Suspense timeout={0} fallback={<TextDisplay>集計中</TextDisplay>}>
+        <Slow />
+      </Suspense>
+    ));
+
+    const { screen } = await renderView(Report, {});
+    const before = screen.texts();
+    gate.resolve();
+    const after = await screen.findByText("結果");
+
+    expect({ before, after }).toStrictEqual({ before: ["集計中"], after: "結果" });
+  });
+
+  test("flush で途中の表示を出し、残りは webhook での編集で反映される", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Job = defineView("job", () => {
+      const [status, setStatus] = useState("待機中");
+      return (
+        <>
+          <TextDisplay>{status}</TextDisplay>
+          <ActionRow>
+            <Button
+              onClick={async (event) => {
+                setStatus("処理中");
+                await event.flush();
+                await gate.promise;
+                setStatus("完了");
+              }}
+            >
+              実行
+            </Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user, settle } = await renderView(Job, {});
+
+    await user.click("実行");
+    const during = screen.texts();
+    gate.resolve();
+    await settle();
+
+    expect({ during, after: screen.texts() }).toStrictEqual({
+      during: ["処理中"],
+      after: ["完了"],
+    });
+  });
+
+  test("本人にだけ見えるメッセージを ephemerals で確かめられる", async () => {
+    const { screen, user } = await renderView(Counter, { label: "回数" });
+
+    await user.click("+1", { as: OTHER_USER });
+
+    expect({ ephemerals: screen.ephemerals(), texts: screen.texts() }).toStrictEqual({
+      ephemerals: ["このメッセージを操作できるのは、コマンドを実行した人だけです。"],
+      texts: ["回数: 0"],
+    });
+  });
+
+  test("modal を開いて送信できる", async () => {
+    const Rename = defineModal<Record<string, never>, { name: string }>(
+      "rename",
+      (_, { TextInput }) => (
+        <Modal title="名前を変更">
+          <TextInput name="name" label="新しい名前" />
+        </Modal>
+      ),
+    );
+    const Item = defineView("item", () => {
+      const [name, setName] = useState("りんご");
+      const rename = useModal(Rename, { onSubmit: (values) => setName(values.name) });
+      return (
+        <>
+          <TextDisplay>{name}</TextDisplay>
+          <ActionRow>
+            <Button onClick={() => rename.open({})}>編集</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(Item, {});
+
+    await user.click("編集");
+    const modal = screen.debug();
+    await user.submitModal({ name: "みかん" });
+
+    expect({ modal, texts: screen.texts(), opened: screen.modal }).toStrictEqual({
+      modal:
+        "りんご\n[ActionRow]\n  [Button secondary] 編集\n\n[Modal] 名前を変更\n  新しい名前: [name]",
+      texts: ["みかん"],
+      opened: undefined,
+    });
+  });
+
+  test("最初の描画でも、useInteraction でコマンドを実行したユーザーが取れる", async () => {
+    const Greeting = defineView("greeting", () => {
+      const { user } = useInteraction();
+      return <TextDisplay>こんにちは、{user?.username ?? "だれか"}</TextDisplay>;
+    });
+
+    const [byInvoker, byOther, notCommand] = await Promise.all([
+      renderView(Greeting, {}),
+      renderView(Greeting, {}, { invoker: OTHER_USER }),
+      renderView(Greeting, {}, { invoker: null }),
+    ]);
+
+    expect([byInvoker, byOther, notCommand].map(({ screen }) => screen.texts())).toStrictEqual([
+      ["こんにちは、tester"],
+      ["こんにちは、other"],
+      ["こんにちは、だれか"],
+    ]);
+  });
+});

@@ -1,0 +1,20 @@
+{
+  "name": "disact-example-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:worker": "wrangler dev",
+    "deploy:worker": "wrangler deploy",
+    "dev:node": "tsx src/node.ts",
+    "register": "tsx scripts/register-commands.ts"
+  },
+  "dependencies": {
+    "disact": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261012.1",
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "wrangler": "^4.149.0"
+  }
+}

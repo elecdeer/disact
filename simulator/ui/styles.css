@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "gg sans", "Noto Sans JP", system-ui, sans-serif;
+  --color-surface: #313338;
+  --color-surface-dark: #2b2d31;
+  --color-surface-darker: #1e1f22;
+  --color-input: #383a40;
+  --color-fg: #dbdee1;
+  --color-muted: #949ba4;
+  --color-primary: #5865f2;
+  --color-secondary: #4e5058;
+  --color-success: #248046;
+  --color-danger: #da373c;
+  --color-mention: rgb(88 101 242 / 0.3);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-surface font-sans text-fg;
+  }
+}
