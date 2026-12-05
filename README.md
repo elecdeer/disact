@@ -11,9 +11,9 @@ Discord のメッセージコンポーネント（Components V2）を、React �
 
 ```bash
 pnpm install
-pnpm run check
-pnpm run test
-pnpm run build
+vp run check
+vp run test
+vp run build
 ```
 
 コミット時に、ステージしたファイルに `vp check --fix` を実行する git hook を使います。clone した後に一度だけ有効にしてください。
