@@ -1,6 +1,6 @@
 import { renderView, TEST_USER } from "disact/testing";
 import { describe, expect, test } from "vite-plus/test";
-import { Counter, PrefecturePicker, Profile, ServerStatus } from "./app.tsx";
+import { Counter, DiceReport, PrefecturePicker, Profile, ServerStatus } from "./app.tsx";
 
 // renderView で view を描画し、表示されている文字やボタンのラベルで部品を探して操作する。
 // Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられる
@@ -138,5 +138,39 @@ describe("ServerStatus", () => {
       weather: screen.getByText(/^☀️/),
       retry: screen.queryButton("再試行"),
     }).toStrictEqual({ weather: "☀️ 東京: 晴れ 22℃", retry: undefined });
+  });
+});
+
+describe("DiceReport", () => {
+  /**
+   * 添付された CSV を読む。
+   */
+  const readCsv = async (files: readonly { name: string; data: unknown }[]) => {
+    const [file] = files;
+    if (file === undefined || typeof file.data !== "string") throw new Error("CSV がありません");
+    return { name: file.name, lines: file.data.split("\n") };
+  };
+
+  test("結果を CSV で添付し、振り直すと添付を差し替える", async () => {
+    // dev: true にすると、attachment:// の参照先が files にあるかも確かめる
+    const { screen, user } = await renderView(DiceReport, { count: 5 }, { dev: true });
+    const first = await readCsv(screen.files());
+
+    await user.click("振り直す");
+    const second = await readCsv(screen.files());
+
+    expect({
+      name: first.name,
+      header: first.lines[0],
+      rows: first.lines.length - 1,
+      changed: first.lines.join() !== second.lines.join(),
+      title: screen.getByText(/^## /),
+    }).toStrictEqual({
+      name: "dice.csv",
+      header: "回,目",
+      rows: 5,
+      changed: true,
+      title: "## 🎲 サイコロを 5 回振りました（2 回目）",
+    });
   });
 });
