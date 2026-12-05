@@ -26,6 +26,7 @@ import {
 import { randomId } from "./encoding.ts";
 import { type InteractionInfo, interactionInfo, RuntimeContext } from "./interaction.ts";
 import type { InteractionResponse } from "./message-body.ts";
+import { waitForAcknowledgement } from "./acknowledge.ts";
 import { createResponder, type Responder } from "./responder.ts";
 import { createStreamer } from "./stream.ts";
 import type { DiscordRestOptions } from "./rest.ts";
@@ -100,6 +101,11 @@ export interface DispatchOptions {
    * 省略時は追跡しない
    */
   readonly waitUntil?: (promise: Promise<unknown>) => void;
+  /**
+   * 最初の応答が Discord に届いたら解決する。webhook での編集や追加のメッセージは、これを待ってから送る。
+   * Gateway で最初の応答を callback エンドポイントに送る場合に渡す。省略時は待たない
+   */
+  readonly acknowledged?: Promise<unknown>;
 }
 
 export interface Disact {
@@ -498,7 +504,10 @@ export const createDisact = (options: DisactOptions): Disact => {
     process: (responder: Responder, deadline: number) => Promise<void>,
     dispatchOptions: DispatchOptions,
   ): Promise<InteractionResponse> => {
-    const responder = createResponder(interaction, options.rest);
+    const responder = createResponder(
+      interaction,
+      waitForAcknowledgement(options.rest, dispatchOptions.acknowledged),
+    );
     const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
     const timer = setTimeout(responder.defer, deferAfterMs);
     const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;

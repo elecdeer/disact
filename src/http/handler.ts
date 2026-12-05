@@ -1,57 +1,19 @@
-import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
-import { DEFAULT_DEFER_AFTER_MS, type Disact, SUSPENSE_MARGIN_MS } from "../runtime/app.ts";
+import type { APIInteraction } from "discord-api-types/v10";
+import type { Disact } from "../runtime/app.ts";
 import {
   type InteractionResponse,
-  type MessageData,
   responseFiles,
   splitResponseFiles,
 } from "../runtime/message-body.ts";
-import { updateData } from "../runtime/responder.ts";
-import {
-  createInteractionWebhook,
-  type DiscordRestOptions,
-  sendInteractionCallback,
-} from "../runtime/rest.ts";
-import type { ViewDefinition } from "../runtime/view.ts";
+import { sendInteractionCallback } from "../runtime/rest.ts";
+import { createInteractionRouter, type InteractionRouterOptions } from "../runtime/router.ts";
 import { importPublicKey, verifySignature } from "./verify.ts";
 
-const FLAG_EPHEMERAL = 1 << 6;
+export type { CommandContext, CommandDefinition, CommandHandler } from "../runtime/router.ts";
 
-/** コマンドの handler に渡される補助関数 */
-export interface CommandContext {
-  /** view を描画して、メッセージで返信する応答を作る */
-  readonly reply: <P extends object>(
-    view: ViewDefinition<P>,
-    props: P,
-    options?: { readonly ephemeral?: boolean },
-  ) => Promise<InteractionResponse>;
-}
-
-export type CommandHandler = (
-  interaction: APIApplicationCommandInteraction,
-  context: CommandContext,
-) => InteractionResponse | Promise<InteractionResponse>;
-
-export type CommandDefinition =
-  | CommandHandler
-  | {
-      readonly handle: CommandHandler;
-      /** 処理が遅く先に応答する（defer）場合に、返信を本人だけに見せるか */
-      readonly ephemeral?: boolean;
-    };
-
-export interface InteractionHandlerOptions {
+export interface InteractionHandlerOptions extends InteractionRouterOptions {
   /** Discord の Developer Portal に表示されるアプリケーションの公開鍵（16 進数） */
   readonly publicKey: string;
-  /** コマンド名ごとの handler */
-  readonly commands?: Readonly<Record<string, CommandDefinition>>;
-  /** disact が処理しなかった interaction の応答を作る */
-  readonly fallback?: (
-    interaction: APIInteraction,
-  ) => InteractionResponse | undefined | Promise<InteractionResponse | undefined>;
-  /** コマンドの処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒 */
-  readonly deferAfterMs?: number;
-  readonly rest?: DiscordRestOptions;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -73,73 +35,7 @@ export const createInteractionHandler = (
 ): InteractionHandler => {
   const publicKey = importPublicKey(options.publicKey);
 
-  /**
-   * スラッシュコマンドなどを処理する。遅ければ先に defer し、結果を webhook で送る。
-   */
-  const handleCommand = async (
-    interaction: APIApplicationCommandInteraction,
-    definition: CommandDefinition,
-    waitUntil: ((promise: Promise<unknown>) => void) | undefined,
-  ): Promise<InteractionResponse> => {
-    const handle = typeof definition === "function" ? definition : definition.handle;
-    const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
-    const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
-    const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;
-    const webhook = createInteractionWebhook(
-      interaction.application_id,
-      interaction.token,
-      options.rest,
-    );
-    // defer した後の返信（fallback）の編集と、Suspense の中身での編集が並行すると、
-    // 後から送った中身の編集が先に反映され、fallback で上書きされうる。送った順に 1 つずつ送る
-    let editing: Promise<void> = Promise.resolve();
-    const editOriginal = (data: MessageData): Promise<void> => {
-      const edited = editing.then(() => webhook.editOriginal(data));
-      editing = edited.catch(() => {});
-      return edited;
-    };
-    const context: CommandContext = {
-      reply: async (view, props, replyOptions = {}) => {
-        const message = await app.renderMessage(view, props, {
-          interaction,
-          // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
-          deadline,
-          onUpdate: (updated) => editOriginal(updateData(updated)),
-          fetchCurrent: () => webhook.getOriginal(),
-          waitUntil,
-        });
-        const flags =
-          replyOptions.ephemeral === true ? message.flags | FLAG_EPHEMERAL : message.flags;
-        return { type: 4, data: { ...message, flags } };
-      },
-    };
-
-    const result = Promise.resolve().then(() => handle(interaction, context));
-    const deferred = Promise.withResolvers<"deferred">();
-    const timer = setTimeout(() => deferred.resolve("deferred"), deferAfterMs);
-    const first = await Promise.race([result, deferred.promise]).finally(() => clearTimeout(timer));
-    if (first !== "deferred") return first;
-
-    waitUntil?.(
-      result.then(async (response) => {
-        if (response.type !== 4 || response.data === undefined) {
-          throw new Error(
-            `コマンド「${interaction.data.name}」が応答の期限を過ぎた後に、メッセージ以外の応答（type ${response.type}）を返しました`,
-          );
-        }
-        const { flags = 0, components = [], allowed_mentions, files } = response.data;
-        await editOriginal(
-          updateData({
-            flags,
-            components,
-            allowed_mentions: allowed_mentions ?? { parse: [] },
-            ...(files === undefined ? {} : { files }),
-          }),
-        );
-      }),
-    );
-    return { type: 5, data: { flags: ephemeral ? FLAG_EPHEMERAL : 0 } };
-  };
+  const route = createInteractionRouter(app, options);
 
   /**
    * interaction の種類に応じて応答を作る。処理しない interaction なら undefined を返す。
@@ -148,28 +44,9 @@ export const createInteractionHandler = (
     interaction: APIInteraction,
     context: RequestContext,
   ): Promise<InteractionResponse | undefined> => {
-    switch (interaction.type) {
-      case 1:
-        return { type: 1 };
-      case 2: {
-        const definition = options.commands?.[interaction.data.name];
-        if (definition !== undefined) {
-          return handleCommand(interaction, definition, context.waitUntil);
-        }
-        break;
-      }
-      case 3: {
-        const response = await app.dispatchComponent(interaction, context);
-        if (response !== undefined) return response;
-        break;
-      }
-      case 5: {
-        const response = await app.dispatchModalSubmit(interaction, context);
-        if (response !== undefined) return response;
-        break;
-      }
-    }
-    return options.fallback?.(interaction);
+    // PING は HTTP Interactions のエンドポイントの確認にだけ使われる
+    if (interaction.type === 1) return { type: 1 };
+    return route(interaction, { waitUntil: context.waitUntil });
   };
 
   return async (request, context = {}) => {
