@@ -28,6 +28,17 @@ export interface SimCommand {
   readonly description: string;
 }
 
+/** メッセージの添付ファイル */
+export interface SimAttachment {
+  readonly id: string;
+  readonly filename: string;
+  readonly description: string | undefined;
+  readonly size: number;
+  readonly contentType: string;
+  /** シミュレータが配信する URL（/attachments/<id>/<ファイル名>） */
+  readonly url: string;
+}
+
 /** チャンネルのメッセージ */
 export interface SimMessage {
   readonly id: string;
@@ -40,8 +51,13 @@ export interface SimMessage {
   readonly status: "ok" | "thinking" | "failed";
   readonly flags: number;
   readonly content: string | undefined;
-  /** Components V2 のコンポーネント（Discord の JSON そのまま） */
+  /**
+   * Components V2 のコンポーネント（Discord の JSON そのまま）。
+   * Discord と同じく、`attachment://<ファイル名>` は添付ファイルの URL に置き換える
+   */
   readonly components: readonly unknown[];
+  /** 添付ファイル */
+  readonly attachments: readonly SimAttachment[];
   /** 本人にだけ見えるメッセージなら、そのユーザーの ID */
   readonly ephemeralTo: string | undefined;
   /**

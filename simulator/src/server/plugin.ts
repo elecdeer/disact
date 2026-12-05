@@ -5,7 +5,8 @@ import type { Connect, HttpServer, Logger, Plugin } from "vite-plus";
 import { loadCommands, loadLatency, saveJson } from "./settings-file.ts";
 import { loadKeys, type SimulatorKeys } from "./keys.ts";
 import { createRouter } from "./router.ts";
-import { createSimulator } from "./simulator.ts";
+import { type ApiBody, parseApiBody } from "./api-body.ts";
+import { ATTACHMENT_PREFIX, createSimulator } from "./simulator.ts";
 
 export interface SimulatorPluginOptions {
   /** Bot の Interactions Endpoint URL */
@@ -19,19 +20,16 @@ export const RPC_PREFIX = "/rpc";
 const DISCORD_API_PREFIX = "/api/v10";
 
 /**
- * リクエストボディを読む。JSON として読めなければ undefined。
+ * リクエストボディを読む。添付ファイルのある multipart/form-data も読む。
  */
-const readJson = async (request: IncomingMessage): Promise<unknown> => {
+const readBody = async (request: IncomingMessage): Promise<ApiBody> => {
   const chunks: Buffer[] = [];
   for await (const chunk of request)
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  const text = Buffer.concat(chunks).toString("utf8");
-  if (text === "") return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parseApiBody(
+    request.headers["content-type"] ?? null,
+    new Uint8Array(Buffer.concat(chunks)),
+  );
 };
 
 /**
@@ -73,16 +71,28 @@ const createMiddleware = async (options: SimulatorPluginOptions, keys: Simulator
   ): Promise<void> => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (url.pathname.startsWith(`${DISCORD_API_PREFIX}/`)) {
+      const body = await readBody(request);
       const result = await simulator.handleDiscordApi(
         request.method ?? "GET",
         url.pathname.slice(DISCORD_API_PREFIX.length),
-        await readJson(request),
+        body.json,
+        body.files,
       );
       sendJson(
         response,
         result?.status ?? 404,
         result?.body ?? { message: "404: Not Found", code: 0 },
       );
+      return;
+    }
+    const attachmentId = new RegExp(`^${ATTACHMENT_PREFIX}/([^/]+)/`).exec(url.pathname)?.[1];
+    if (attachmentId !== undefined) {
+      const attachment = simulator.getAttachment(attachmentId);
+      if (attachment === undefined) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": attachment.contentType }).end(attachment.data);
       return;
     }
     const { matched } = await rpc.handle(request, response, { prefix: RPC_PREFIX });

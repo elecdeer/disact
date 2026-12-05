@@ -4,6 +4,8 @@ import {
   ActionRow,
   Button,
   type CommandContext,
+  File,
+  Message,
   createBackgroundTasks,
   createDisact,
   createInteractionHandler,
@@ -19,6 +21,7 @@ import {
 } from "disact";
 import { describe, expect, test } from "vite-plus/test";
 import type { SimMessage } from "../shared/types.ts";
+import { parseRequestBody } from "./api-body.ts";
 import { createSimulator, type Simulator } from "./simulator.ts";
 
 const TESTER = "100000000000000001";
@@ -46,11 +49,12 @@ const setup = (commands: Readonly<Record<string, ViewDefinition<object>>>) => {
 
   // Bot からの Discord API の呼び出しを、シミュレータの handleDiscordApi に渡す
   const apiFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const { json, files } = await parseRequestBody(new Request(urlOf(input), init));
     const result = await holder.simulator?.handleDiscordApi(
       init?.method ?? "GET",
       new URL(urlOf(input)).pathname.replace(/^\/api\/v10/, ""),
-      body,
+      json,
+      files,
     );
     if (result === undefined) return new Response("Not Found", { status: 404 });
     return new Response(result.body === undefined ? null : JSON.stringify(result.body), {
@@ -145,6 +149,111 @@ describe("シミュレータと disact の Bot", () => {
       updated: ["回数: 1"],
       count: 1,
     });
+  });
+
+  test("添付ファイルのあるメッセージは、添付を記録して attachment:// を配信する URL に置き換える", async () => {
+    const Report = defineView("report", () => {
+      const [version, setVersion] = useState(1);
+      return (
+        <Message files={[{ name: "report.txt", data: `v${version}`, description: "集計" }]}>
+          <File url="attachment://report.txt" />
+          <ActionRow>
+            <Button onClick={() => setVersion((v) => v + 1)}>更新</Button>
+          </ActionRow>
+        </Message>
+      );
+    });
+    const { simulator } = setup({ report: Report });
+
+    /**
+     * メッセージの添付ファイルと、File の URL と、配信する中身を読む。
+     */
+    const read = (message: SimMessage | undefined) => {
+      const [attachment] = message?.attachments ?? [];
+      const stored = simulator.getAttachment(attachment?.id ?? "");
+      return {
+        attachment: [attachment?.filename, attachment?.description, attachment?.contentType],
+        url: attachment?.url === `/attachments/${attachment?.id}/report.txt`,
+        fileUrl: JSON.stringify(message?.components).includes(`"url":"${attachment?.url}"`),
+        content: new TextDecoder().decode(stored?.data),
+      };
+    };
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "report",
+    });
+    const [created] = simulator.getState().messages;
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "更新"),
+      componentType: 2,
+    });
+    const [updated] = simulator.getState().messages;
+
+    const expected = {
+      attachment: ["report.txt", "集計", "text/plain; charset=utf-8"],
+      url: true,
+      fileUrl: true,
+    };
+    expect({ created: read(created), updated: read(updated) }).toStrictEqual({
+      created: { ...expected, content: "v1" },
+      updated: { ...expected, content: "v2" },
+    });
+  });
+
+  test("reuse を指定した添付は、更新しても同じ添付を残す", async () => {
+    const Board = defineView("board", () => {
+      const [round, setRound] = useState(1);
+      return (
+        <Message
+          files={[
+            { name: "logo.png", data: "logo", reuse: true },
+            { name: "score.txt", data: `round ${round}` },
+          ]}
+        >
+          <File url="attachment://logo.png" />
+          <File url="attachment://score.txt" />
+          <ActionRow>
+            <Button onClick={() => setRound((r) => r + 1)}>次へ</Button>
+          </ActionRow>
+        </Message>
+      );
+    });
+    const { simulator } = setup({ board: Board });
+    /**
+     * 添付のファイル名と id の対応を読む。
+     */
+    const idsOf = (message: SimMessage | undefined) =>
+      Object.fromEntries((message?.attachments ?? []).map((item) => [item.filename, item.id]));
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "board",
+    });
+    const [created] = simulator.getState().messages;
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "次へ"),
+      componentType: 2,
+    });
+    const [updated] = simulator.getState().messages;
+    const before = idsOf(created);
+    const after = idsOf(updated);
+
+    expect({
+      logo: after["logo.png"] === before["logo.png"],
+      score: after["score.txt"] !== before["score.txt"],
+      names: Object.keys(after).sort(),
+    }).toStrictEqual({ logo: true, score: true, names: ["logo.png", "score.txt"] });
   });
 
   test("ほかのユーザーが押すと、そのユーザーにだけ見えるエラーが届く", async () => {

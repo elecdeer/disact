@@ -1,6 +1,7 @@
 import { type KeyObject, sign } from "node:crypto";
 import type {
   SimAction,
+  SimAttachment,
   SimChannel,
   SimCommand,
   SimDelayRange,
@@ -14,6 +15,7 @@ import type {
   SimState,
   SimUser,
 } from "../shared/types.ts";
+import type { UploadedFile } from "./api-body.ts";
 
 const APPLICATION_ID = "900000000000000001";
 const GUILD_ID = "800000000000000001";
@@ -123,14 +125,40 @@ export interface Simulator {
     method: string,
     path: string,
     body: unknown,
+    files?: readonly UploadedFile[],
   ) => Promise<ApiResponse | undefined>;
+  /** 添付ファイルの中身を取得する。無ければ undefined */
+  readonly getAttachment: (
+    id: string,
+  ) => { readonly contentType: string; readonly data: Uint8Array } | undefined;
 }
+
+/** 添付ファイルを配信するパス */
+export const ATTACHMENT_PREFIX = "/attachments";
 
 /**
  * 値がオブジェクトか判定する。
  */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * components の中の `attachment://<ファイル名>` を、添付ファイルの URL に置き換える。
+ * 本物の Discord も、送られた参照を CDN の URL に置き換えて保存する。
+ */
+const resolveAttachmentUrls = (value: unknown, attachments: readonly SimAttachment[]): unknown => {
+  if (Array.isArray(value)) return value.map((item) => resolveAttachmentUrls(item, attachments));
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => {
+      if (key === "url" && typeof child === "string" && child.startsWith("attachment://")) {
+        const name = child.slice("attachment://".length);
+        return [key, attachments.find((item) => item.filename === name)?.url ?? child];
+      }
+      return [key, resolveAttachmentUrls(child, attachments)];
+    }),
+  );
+};
 
 /**
  * シミュレータを作る。
@@ -160,6 +188,8 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   let logs: SimLogEntry[] = [];
   let interactions: Record<string, SimInteraction> = {};
   const tokens = new Map<string, TokenContext>();
+  // 添付ファイルの中身は UI に送る状態に入れず、ID で配信する。開発用なので消さない
+  const uploads = new Map<string, { contentType: string; data: Uint8Array }>();
   const listeners = new Set<(state: SimState) => void>();
 
   const getState = (): SimState => ({
@@ -290,6 +320,16 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     permissions: "0",
   });
 
+  const apiAttachment = (attachment: SimAttachment) => ({
+    id: attachment.id,
+    filename: attachment.filename,
+    description: attachment.description,
+    size: attachment.size,
+    content_type: attachment.contentType,
+    url: attachment.url,
+    proxy_url: attachment.url,
+  });
+
   const apiMessage = (message: SimMessage) => ({
     id: message.id,
     channel_id: message.channelId,
@@ -301,7 +341,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     mention_everyone: false,
     mentions: [],
     mention_roles: [],
-    attachments: [],
+    attachments: message.attachments.map(apiAttachment),
     embeds: [],
     pinned: false,
     type: message.interaction === undefined ? 0 : 20,
@@ -402,12 +442,46 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
 
   // ---------------------------------------------------------------- メッセージの操作
 
+  /**
+   * メッセージの JSON の attachments から添付ファイルを決める。
+   * 数値の id は files[n] で送られた新しいファイル、既存の添付の id はそのまま残すもの。
+   * attachments が無ければ今の添付を保つ（Discord の編集と同じ）。
+   */
+  const resolveAttachments = (
+    data: Record<string, unknown>,
+    files: readonly UploadedFile[],
+    current: readonly SimAttachment[],
+  ): readonly SimAttachment[] => {
+    if (!Array.isArray(data.attachments)) return current;
+    return data.attachments.filter(isRecord).flatMap((entry): SimAttachment[] => {
+      const kept = current.find((item) => item.id === entry.id);
+      if (kept !== undefined) return [kept];
+      const file = files.find((item) => item.index === Number(entry.id));
+      if (file === undefined) return [];
+      const id = newId();
+      const filename = typeof entry.filename === "string" ? entry.filename : file.filename;
+      uploads.set(id, { contentType: file.contentType, data: file.data });
+      return [
+        {
+          id,
+          filename,
+          description: typeof entry.description === "string" ? entry.description : undefined,
+          size: file.data.byteLength,
+          contentType: file.contentType,
+          url: `${ATTACHMENT_PREFIX}/${id}/${encodeURIComponent(filename)}`,
+        },
+      ];
+    });
+  };
+
   const addMessage = (
     context: TokenContext,
     data: Record<string, unknown>,
     status: SimMessage["status"],
+    files: readonly UploadedFile[] = [],
   ): SimMessage => {
     const flags = typeof data.flags === "number" ? data.flags : 0;
+    const attachments = resolveAttachments(data, files, []);
     const message: SimMessage = {
       id: newId(),
       channelId: context.channelId,
@@ -415,7 +489,10 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       status,
       flags,
       content: typeof data.content === "string" ? data.content : undefined,
-      components: Array.isArray(data.components) ? data.components : [],
+      components: Array.isArray(data.components)
+        ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
+        : [],
+      attachments,
       ephemeralTo: (flags & FLAG_EPHEMERAL) !== 0 ? context.userId : undefined,
       failures: {},
       editedAt: undefined,
@@ -429,11 +506,16 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     return message;
   };
 
-  const editMessage = (id: string, data: Record<string, unknown>): boolean => {
+  const editMessage = (
+    id: string,
+    data: Record<string, unknown>,
+    files: readonly UploadedFile[] = [],
+  ): boolean => {
     let found = false;
     messages = messages.map((message) => {
       if (message.id !== id) return message;
       found = true;
+      const attachments = resolveAttachments(data, files, message.attachments);
       return {
         ...message,
         status: "ok",
@@ -445,7 +527,10 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
             ? (message.flags & FLAG_EPHEMERAL) | data.flags
             : message.flags,
         content: typeof data.content === "string" ? data.content : message.content,
-        components: Array.isArray(data.components) ? data.components : message.components,
+        components: Array.isArray(data.components)
+          ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
+          : message.components,
+        attachments,
       };
     });
     return found;
@@ -454,13 +539,17 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   /**
    * interaction への応答（HTTP のレスポンスか callback）を反映する。
    */
-  const applyResponse = (token: string, response: unknown): void => {
+  const applyResponse = (
+    token: string,
+    response: unknown,
+    files: readonly UploadedFile[] = [],
+  ): void => {
     const context = tokens.get(token);
     if (context === undefined || !isRecord(response) || typeof response.type !== "number") return;
     const data = isRecord(response.data) ? response.data : {};
     switch (response.type) {
       case 4:
-        context.originalMessageId = addMessage(context, data, "ok").id;
+        context.originalMessageId = addMessage(context, data, "ok", files).id;
         break;
       case 5:
         context.originalMessageId = addMessage(context, data, "thinking").id;
@@ -470,7 +559,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         break;
       case 7:
         context.originalMessageId = context.sourceMessageId;
-        if (context.sourceMessageId !== undefined) editMessage(context.sourceMessageId, data);
+        if (context.sourceMessageId !== undefined) {
+          editMessage(context.sourceMessageId, data, files);
+        }
         break;
       case 9:
         modals = {
@@ -760,7 +851,12 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   /**
    * Bot からの Discord API の呼び出しを処理する。対応していないものは undefined。
    */
-  const routeDiscordApi = (method: string, path: string, body: unknown): ApiResult | undefined => {
+  const routeDiscordApi = (
+    method: string,
+    path: string,
+    body: unknown,
+    files: readonly UploadedFile[],
+  ): ApiResult | undefined => {
     const commandsPath = /^\/applications\/[^/]+(?:\/guilds\/[^/]+)?\/commands$/.exec(path);
     if (commandsPath !== null) {
       if (method === "PUT" && Array.isArray(body)) {
@@ -788,13 +884,16 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       const data = isRecord(body) ? body : {};
       if (original && method === "PATCH") {
         const edited =
-          context?.originalMessageId !== undefined && editMessage(context.originalMessageId, data);
+          context?.originalMessageId !== undefined &&
+          editMessage(context.originalMessageId, data, files);
+        const message = messages.find((candidate) => candidate.id === context?.originalMessageId);
         return {
           response:
             context === undefined
               ? unknownWebhook
-              : edited
-                ? { status: 200, body: data }
+              : edited && message !== undefined
+                ? // Discord と同じく編集後のメッセージを返す（Bot が添付の id を reuse で使えるように）
+                  { status: 200, body: apiMessage(message) }
                 : { status: 404, body: { message: "Unknown Message", code: 10008 } },
           summary: "元のメッセージを編集",
           interactionId: token,
@@ -819,6 +918,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
                       flags: message.flags,
                       content: message.content ?? "",
                       components: message.components,
+                      attachments: message.attachments.map(apiAttachment),
                     },
                   },
           summary: "元のメッセージを取得",
@@ -839,10 +939,10 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         if (context === undefined) {
           return { response: unknownWebhook, summary: "追加のメッセージ", interactionId: token };
         }
-        const message = addMessage({ ...context, kind: "component" }, data, "ok");
+        const message = addMessage({ ...context, kind: "component" }, data, "ok", files);
         relate(token, message.id);
         return {
-          response: { status: 200, body: data },
+          response: { status: 200, body: apiMessage(message) },
           summary: "追加のメッセージ",
           interactionId: token,
         };
@@ -852,7 +952,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     const callback = /^\/interactions\/[^/]+\/([^/]+)\/callback$/.exec(path);
     if (callback !== null && method === "POST") {
       const token = callback[1] ?? "";
-      applyResponse(token, body);
+      applyResponse(token, body, files);
       return {
         response: { status: 204, body: undefined },
         summary: "callback で応答",
@@ -866,11 +966,12 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     method: string,
     path: string,
     body: unknown,
+    files: readonly UploadedFile[] = [],
   ): Promise<ApiResponse | undefined> => {
     // 遅延が 0 なら await しないので、呼び出した時点で状態に反映される
     const delay = pickDelay(latency.api, random);
     if (delay > 0) await sleep(delay);
-    const result = routeDiscordApi(method, path, body);
+    const result = routeDiscordApi(method, path, body, files);
     // 未対応の API も、Bot の不具合に気づけるようログに残す
     log("←", result?.summary ?? `未対応の API: ${method} ${path}`, body, {
       interactionId:
@@ -892,6 +993,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     },
     handleAction,
     handleDiscordApi,
+    getAttachment: (id) => uploads.get(id),
   };
 };
 

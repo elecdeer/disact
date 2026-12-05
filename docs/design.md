@@ -131,6 +131,32 @@ custom_id → instanceId / path / event を取り出す
 - `flush()` で途中経過を明示的に表示できる。1回目は通常の応答、2回目以降は webhook の PATCH になる
 - `waitUntil`、`now()` は注入できるようにし、テストで制御できるようにする
 
+## 添付ファイル
+
+- `<Message files>` に `{ name, data, description?, reuse? }` の配列で指定する。`data` は Web 標準の型（`Blob` / `ArrayBuffer` / `Uint8Array` / 文字列）に限る。Workers と Node.js の両方で扱え、core がランタイム固有の型（`Buffer` など）に依存しないため
+  - `data` には、それらを返す関数（async も可）も渡せる。アップロードするときにだけ呼ぶので、reuse で使い回すときは画像の生成などの重い処理を省ける。429 で再試行しても 1 回だけ呼ぶ
+- File / Thumbnail / MediaGalleryItem からは `attachment://<name>` で参照する
+  - 開発時（`dev: true`）は、参照先が files に無ければエラーにする。本番では確かめない（参照を間違えても、Discord がエラーにするか表示されないだけで済むため）
+  - 参照は components の `url` の値だけから集める（Raw で書いた部品も含む）。TextDisplay の本文に書いた `attachment://` は参照ではない
+  - 同じ名前のファイルは参照で区別できないので、重複したら常にエラーにする
+- 添付があるときだけ `multipart/form-data`（`payload_json` と `files[n]`、`attachments` の `id` は `n`）で送り、無ければこれまでどおり JSON で送る。対象は interaction の callback・webhook の `@original` の PATCH・followup の POST
+  - `FormData` の content-type は境界の文字列を含むので、fetch に付けさせる
+  - 429 で再試行するときは `FormData` を作り直す（送った body を使い回せるとは限らないため）
+- HTTP Interactions の最初の応答に添付があるときは、callback エンドポイント（`POST /interactions/{id}/{token}/callback`）に multipart で送り、元の HTTP リクエストには本文の無い 202 を返す
+  - Discord のドキュメントでは、HTTP レスポンスとして返す応答は JSON だけが示され、ファイルの添付は callback エンドポイントで行うとされている。callback で応答したときは HTTP に 202 を返すことも定められている
+  - 先に defer して webhook の編集で添付する方法は採らない。「考え中…」の表示が挟まり、API の呼び出しも増えるため
+  - 制約: アップロードも 3 秒の応答期限に含まれる。自動の defer は描画の遅さにしか効かないので、大きなファイルを添付するときは、先に `flush()` などで応答を済ませてから webhook で送るとよい
+- 更新（type 7 と `@original` の PATCH）で files を送ると、以前の添付を置き換える（Discord は `attachments` に無い添付を消す）。files を指定しない描画では `attachments` を送らないので、以前の添付は残る（Components V2 では、components から参照しない添付は表示されない）
+  - 描画のたびに files を作るので、既定ではボタンの操作や Suspense の差し替えのたびにアップロードし直す
+- `reuse: true` のファイルは、元のメッセージに同じ名前の添付があれば、アップロードせずに既存の id を `attachments` に入れて残す。無ければ普通にアップロードする（エラーにはしない）
+  - 中身が変わったかはライブラリでは判断できない（Discord の添付にはハッシュが無く、ハッシュを state に保存すると custom_id を圧迫する）。そのため名前だけで決め、利用者が明示するオプトインにする。中身が変わりうるファイルには付けない
+  - 既存の添付は、元のメッセージを送るたびに覚え直す（`AttachmentTracker`）
+    - 部品の操作: interaction の `message.attachments` から始める
+    - webhook の `@original` の PATCH: Discord が返す編集後のメッセージの添付を覚える
+    - 最初の応答（type 7 や、HTTP で返した type 4）: Discord から添付の id が返らないので、使い回したものだけを覚え、新しくアップロードしたものは次の編集で送り直す（`GET @original` で取る方法は、呼び出しが増えるので採らない）
+  - 分からないときは常にアップロードする。失敗しても無駄なアップロードが 1 回増えるだけで、表示は壊れない
+  - 未確認: 使い回した添付を components の `attachment://<ファイル名>` で参照し続けられるかは、本物の Discord で確かめていない
+
 ## modal
 
 - Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
@@ -156,6 +182,7 @@ custom_id → instanceId / path / event を取り出す
   - 見つからなければ、`debug()` の出力（メッセージの構造）を含めた例外にする
 - Discord REST のモック（`createMockRest`）を内蔵し、webhook での編集（Suspense・flush・defer の後の更新）や本人にだけ見えるメッセージも、実際と同じ流れで画面に反映する。シミュレータでも使い回す
 - 低レベルの `createTestSession` と、interaction を組み立てる関数も引き続き提供する
+- `createMockRest` は添付ファイルのある multipart も受け、`payload_json` の `attachments` と `files[n]` を組にして `files` に戻して渡す。reuse で残す添付のために、テスト用のメッセージとモックで同じ添付の id をファイルごとに振る。`renderView` では `screen.files()` と `debug()` で添付を確かめられる。interaction の callback も受けられる（Gateway や添付のある最初の応答のテスト用）
 
 ## シミュレータ（`simulator/`）
 
@@ -163,6 +190,7 @@ custom_id → instanceId / path / event を取り出す
 - サーバーは Vite のプラグインとして実装し、開発サーバー（`vp dev`）とプレビューサーバー（`vp preview`）のミドルウェアで動かす。別のサーバーや tsx を用意せずに済み、サーバー側のコードを変えると Vite が再起動する
 - Bot とは HTTP で接続する。シミュレータが署名した interaction を Bot の Interactions Endpoint に送り、Bot は本番と同じコードのまま、公開鍵と `rest.baseUrl` だけを差し替える。Workers や Durable Object を含めて本番と同じ経路で動く
 - Bot が使う Discord API（コマンドの登録、webhook での編集・削除・追加のメッセージ、callback）を本物と同じパスで受ける
+- 添付ファイルのある multipart も受ける。中身は UI に送る状態に入れず（大きくなるため）、メモリに保存して `/attachments/<id>/<ファイル名>` で配信する。本物の Discord と同じく、components の `attachment://` をその URL に置き換える。ファイルの種類が送られなければ、拡張子から推定する
 - UI とのやり取りは oRPC にする。状態（メッセージ・modal・登録済みのコマンド・やり取りのログ）は event iterator で送り、操作は zod で検証してから処理する。操作するユーザーを切り替えられる
 - Markdown は marked で構文木にして React で描画する。Discord 独自の書式（`__` の下線・スポイラー・subtext・`>>>`・メンション・タイムスタンプ）は拡張で足し、Discord に無い書式（表・水平線・画像・HTML など）は無効にする
 - ログの JSON は shiki で色付けする（JSON の文法とテーマだけを読み込む）

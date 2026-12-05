@@ -14,6 +14,7 @@ const commands = [
     description: "時間のかかる取得や失敗を Suspense と ErrorBoundary で扱います",
     type: 1,
   },
+  { name: "dice", description: "サイコロの結果を CSV ファイルで添付します", type: 1 },
 ];
 
 // シミュレータに登録するときは DISCORD_API_BASE_URL にその URL を設定する

@@ -2,6 +2,7 @@ import type {
   APIMessageTopLevelComponent,
   APIModalInteractionResponseCallbackData,
 } from "discord-api-types/v10";
+import type { MessageFile } from "../core/components/message.ts";
 
 /** 表示内容との照合。文字列なら部分一致、正規表現なら test する */
 export type TextMatcher = string | RegExp;
@@ -233,6 +234,17 @@ const mediaUrl = (media: unknown): string =>
   typeof media === "object" && media !== null && "url" in media && typeof media.url === "string"
     ? media.url
     : "";
+
+/**
+ * 添付ファイルの一覧を、読みやすいテキストにする。
+ */
+export const formatFiles = (files: readonly MessageFile[]): string =>
+  [
+    "[添付ファイル]",
+    ...files.map(
+      (file) => `  ${file.name}${file.description === undefined ? "" : ` (${file.description})`}`,
+    ),
+  ].join("\n");
 
 /**
  * modal の構造を、読みやすいテキストにする。

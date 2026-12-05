@@ -2,12 +2,22 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { assert, describe, expect, test, vi } from "vite-plus/test";
 import type { DisactNode } from "../core/element.ts";
-import { ActionRow, Button, Suspense, TextDisplay, useInteraction, useState } from "../index.ts";
+import {
+  ActionRow,
+  Button,
+  File,
+  Message,
+  Suspense,
+  TextDisplay,
+  useInteraction,
+  useState,
+} from "../index.ts";
 import { toNodeListener } from "../node/index.ts";
 import { createDisact } from "../runtime/app.ts";
 import { createBackgroundTasks } from "../runtime/background.ts";
+import type { InteractionResponse, MessageData } from "../runtime/message-body.ts";
 import { defineView } from "../runtime/view.ts";
-import { createComponentInteraction, TEST_USER } from "../testing/index.ts";
+import { createComponentInteraction, createMockRest, TEST_USER } from "../testing/index.ts";
 import type { APIInteractionResponse } from "discord-api-types/v10";
 import {
   type CommandHandler,
@@ -52,6 +62,12 @@ const createSigner = async (): Promise<Signer> => {
  */
 const readResponse = async (response: Response): Promise<APIInteractionResponse> =>
   (await response.json()) as APIInteractionResponse;
+
+const Attached = defineView("attached", (props: { text: string }) => (
+  <Message files={[{ name: "hello.txt", data: props.text, description: "挨拶" }]}>
+    <File url="attachment://hello.txt" />
+  </Message>
+));
 
 const Hello = defineView("hello", (props: { name: string }) => {
   const { user } = useInteraction();
@@ -216,6 +232,80 @@ describe("createInteractionHandler", () => {
       url: "https://discord.com/api/v10/webhooks/400000000000000001/command-token/messages/@original",
       method: "PATCH",
       edited: true,
+    });
+  });
+
+  test("添付ファイルのある返信は callback に multipart/form-data で送り、HTTP には 202 を返す", async () => {
+    const signer = await createSigner();
+    const rest = createMockRest();
+    const callbacks: InteractionResponse[] = [];
+    rest.register("command-token", {
+      editOriginal: () => {},
+      followup: () => {},
+      getOriginal: () => ({}),
+      callback: (response) => callbacks.push(response),
+    });
+    const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch }, dev: true });
+    const handler = createInteractionHandler(app, {
+      publicKey: signer.publicKeyHex,
+      rest: { fetch: rest.fetch },
+      commands: { hello: (_, { reply }) => reply(Attached, { text: "hello" }) },
+    });
+
+    const response = await handler(await signer.request(commandInteraction("hello")));
+    const [callback] = callbacks;
+    assert(callback?.type === 4);
+    const [file] = callback.data.files ?? [];
+    assert(file !== undefined && file.data instanceof Blob);
+
+    expect({
+      status: response.status,
+      body: await response.text(),
+      file: [file.name, file.description, await file.data.text()],
+      components: callback.data.components,
+    }).toStrictEqual({
+      status: 202,
+      body: "",
+      file: ["hello.txt", "挨拶", "hello"],
+      components: [{ type: 13, file: { url: "attachment://hello.txt" } }],
+    });
+  });
+
+  test("defer した後の添付ファイルのある返信は、元のメッセージの編集で添付する", async () => {
+    const signer = await createSigner();
+    const rest = createMockRest();
+    const edits: MessageData[] = [];
+    rest.register("command-token", {
+      editOriginal: (data) => edits.push(data),
+      followup: () => {},
+      getOriginal: () => ({}),
+    });
+    const gate = Promise.withResolvers<void>();
+    const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch } });
+    const handler = createInteractionHandler(app, {
+      publicKey: signer.publicKeyHex,
+      rest: { fetch: rest.fetch },
+      deferAfterMs: 10,
+      commands: {
+        hello: async (_, { reply }) => {
+          await gate.promise;
+          return reply(Attached, { text: "late" });
+        },
+      },
+    });
+    const tasks = createBackgroundTasks();
+
+    const response = await readResponse(
+      await handler(await signer.request(commandInteraction("hello")), tasks),
+    );
+    gate.resolve();
+    await tasks.drain();
+    const file = edits[0]?.files?.[0];
+    assert(file !== undefined && file.data instanceof Blob);
+
+    expect({ response, file: [file.name, await file.data.text()] }).toStrictEqual({
+      response: { type: 5, data: { flags: 0 } },
+      file: ["hello.txt", "late"],
     });
   });
 

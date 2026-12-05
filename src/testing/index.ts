@@ -2,7 +2,6 @@ import {
   type APIChatInputApplicationCommandInteraction,
   type APIComponentInLabel,
   type APIInteractionDataResolved,
-  type APIInteractionResponse,
   type APIMessage,
   type APIMessageComponentInteraction,
   type APIMessageTopLevelComponent,
@@ -16,6 +15,8 @@ import {
 } from "discord-api-types/v10";
 import type { SerializedMessage } from "../core/components/message.ts";
 import type { Disact, RenderMessageOptions } from "../runtime/app.ts";
+import type { InteractionResponse } from "../runtime/message-body.ts";
+import { attachmentIdOf, attachmentSizeOf, resolveMessageFiles } from "./attachments.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 
 /** テスト用の既定のユーザー */
@@ -75,7 +76,17 @@ const createTestMessage = (
   mention_everyone: false,
   mentions: [],
   mention_roles: [],
-  attachments: [],
+  attachments: (message.files ?? []).map((file) => {
+    const id = attachmentIdOf(file);
+    return {
+      id,
+      filename: file.name,
+      description: file.description,
+      size: attachmentSizeOf(file),
+      url: `https://cdn.discordapp.com/attachments/${CHANNEL.id}/${id}/${file.name}`,
+      proxy_url: `https://media.discordapp.net/attachments/${CHANNEL.id}/${id}/${file.name}`,
+    };
+  }),
   embeds: [],
   pinned: false,
   type: 0,
@@ -261,7 +272,7 @@ export const createModalSubmitInteraction = (
 
 /** createTestSession の操作の結果 */
 export interface InteractionResult {
-  readonly response: APIInteractionResponse | undefined;
+  readonly response: InteractionResponse | undefined;
 }
 
 export interface TestSessionOptions extends RenderMessageOptions {
@@ -318,10 +329,14 @@ export const createTestSession = async <P extends object>(
   /**
    * 応答を、表示中のメッセージと modal に反映する。
    */
-  const apply = (response: APIInteractionResponse | undefined): InteractionResult => {
+  const apply = (response: InteractionResponse | undefined): InteractionResult => {
     if (response?.type === 7 && response.data !== undefined) {
       const { flags = message.flags, components = message.components } = response.data;
-      message = { ...message, flags, components };
+      const files = resolveMessageFiles(response.data, message.files);
+      message =
+        files === undefined
+          ? { ...message, flags, components }
+          : { ...message, flags, components, files };
     }
     modal = response?.type === 9 ? response.data : undefined;
     return { response };

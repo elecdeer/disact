@@ -109,7 +109,13 @@ export {
   type TimestampFormat,
   type TimestampProps,
 } from "./core/components/format.ts";
-export { Message, type MessageProps, type SerializedMessage } from "./core/components/message.ts";
+export {
+  Message,
+  type MessageFile,
+  type MessageFileData,
+  type MessageProps,
+  type SerializedMessage,
+} from "./core/components/message.ts";
 export { Raw, type RawProps } from "./core/components/raw.ts";
 export type { Emoji, MarkdownChildren, TextChildren } from "./core/components/types.ts";
 
@@ -140,6 +146,7 @@ export {
 export type { ViewSnapshot } from "./runtime/custom-id.ts";
 export type { DispatchOptions } from "./runtime/app.ts";
 export { type BackgroundTasks, createBackgroundTasks } from "./runtime/background.ts";
+export type { InteractionResponse, MessageData } from "./runtime/message-body.ts";
 export {
   createInteractionWebhook,
   DiscordApiError,

@@ -25,6 +25,7 @@ import {
 } from "./custom-id.ts";
 import { randomId } from "./encoding.ts";
 import { type InteractionInfo, interactionInfo, RuntimeContext } from "./interaction.ts";
+import type { InteractionResponse } from "./message-body.ts";
 import { createResponder, type Responder } from "./responder.ts";
 import { createStreamer } from "./stream.ts";
 import type { DiscordRestOptions } from "./rest.ts";
@@ -118,7 +119,7 @@ export interface Disact {
   readonly dispatchComponent: (
     interaction: APIMessageComponentInteraction,
     options?: DispatchOptions,
-  ) => Promise<APIInteractionResponse | undefined>;
+  ) => Promise<InteractionResponse | undefined>;
   /**
    * useModal で開いた modal の submit を処理し、最初の応答を返す。
    * disact が作った custom_id でなければ undefined を返す。
@@ -126,7 +127,7 @@ export interface Disact {
   readonly dispatchModalSubmit: (
     interaction: APIModalSubmitInteraction,
     options?: DispatchOptions,
-  ) => Promise<APIInteractionResponse | undefined>;
+  ) => Promise<InteractionResponse | undefined>;
 }
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
@@ -256,6 +257,7 @@ export const createDisact = (options: DisactOptions): Disact => {
   ): SerializedMessage =>
     serializeMessage(tree, {
       customId: (node, event) => customIdOf(view, handlerId(node.path, event), payload, node.path),
+      dev: options.dev,
     });
 
   /**
@@ -495,7 +497,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     interaction: { readonly application_id: string; readonly token: string },
     process: (responder: Responder, deadline: number) => Promise<void>,
     dispatchOptions: DispatchOptions,
-  ): Promise<APIInteractionResponse> => {
+  ): Promise<InteractionResponse> => {
     const responder = createResponder(interaction, options.rest);
     const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
     const timer = setTimeout(responder.defer, deferAfterMs);

@@ -229,12 +229,25 @@ export const ComponentView = (props: {
             ))}
         </div>
       );
-    case 13:
+    case 13: {
+      const url = str(isJson(component.file) ? component.file.url : undefined) ?? "";
+      // シミュレータが配信する添付ファイルの URL は /attachments/<id>/<ファイル名>。参照のままなら（添付が無い）そのまま出す
+      const name = url.startsWith("attachment://")
+        ? url
+        : decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
       return (
         <div className="rounded bg-surface-dark p-2">
-          📎 {str(isJson(component.file) ? component.file.url : undefined)}
+          📎{" "}
+          {url.startsWith("attachment://") ? (
+            <span className="text-danger">{name}（添付ファイルがありません）</span>
+          ) : (
+            <a className="text-[#00a8fc] hover:underline" href={url} download={name}>
+              {name}
+            </a>
+          )}
         </div>
       );
+    }
     case 14:
       return (
         <hr

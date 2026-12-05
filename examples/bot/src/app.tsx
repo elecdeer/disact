@@ -9,7 +9,9 @@ import {
   defineView,
   type DisactNode,
   ErrorBoundary,
+  File,
   type InteractionHandler,
+  Message,
   Modal,
   mdText,
   PagedSelect,
@@ -239,6 +241,45 @@ export const ServerStatus = defineView("status", (props: { delayMs: number }) =>
 });
 
 /**
+ * seed から決まる 1〜6 の目を count 個作る。
+ * state から描画を決定的に決めるため Math.random は使わない（同じ state なら同じ結果になる）
+ */
+const rollDice = (count: number, seed: number): number[] => {
+  let value = seed;
+  return Array.from({ length: count }, () => {
+    // 線形合同法。サンプルなので乱数の質は問わない
+    value = (value * 1103515245 + 12345) % 2147483648;
+    return (value % 6) + 1;
+  });
+};
+
+/** 添付ファイルの例。サイコロを振った結果を CSV にして添付し、振り直すと添付を差し替える */
+export const DiceReport = defineView("dice", (props: { count: number }) => {
+  const [round, setRound] = useState(1);
+  const rolls = rollDice(props.count, round);
+  const csv = ["回,目", ...rolls.map((roll, index) => `${index + 1},${roll}`)].join("\n");
+  return (
+    // files に渡したファイルは、File などから attachment://<ファイル名> で参照する
+    <Message files={[{ name: "dice.csv", data: csv, description: `${round} 回目の結果` }]}>
+      <Container accentColor={0xf0b232}>
+        <TextDisplay>
+          <h2>
+            🎲 サイコロを {props.count} 回振りました（{round} 回目）
+          </h2>
+        </TextDisplay>
+        <TextDisplay>合計: {rolls.reduce((sum, roll) => sum + roll, 0)}</TextDisplay>
+        <File url="attachment://dice.csv" />
+        <ActionRow>
+          <Button style="primary" onClick={() => setRound((count) => count + 1)}>
+            振り直す
+          </Button>
+        </ActionRow>
+      </Container>
+    </Message>
+  );
+});
+
+/**
  * Bot の interaction handler を作る。Workers と Node.js で共通。
  */
 export const createBot = (options: {
@@ -249,7 +290,7 @@ export const createBot = (options: {
 }): InteractionHandler => {
   const rest = options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl };
   const app = createDisact({
-    views: [Counter, PrefecturePicker, Profile, ServerStatus],
+    views: [Counter, PrefecturePicker, Profile, ServerStatus, DiceReport],
     store: options.store,
     rest,
     onError: (error) => console.error(error),
@@ -263,6 +304,7 @@ export const createBot = (options: {
       prefecture: (_, { reply }) => reply(PrefecturePicker, {}),
       profile: (_, { reply }) => reply(Profile, {}, { ephemeral: true }),
       status: (_, { reply }) => reply(ServerStatus, { delayMs: 1000 }),
+      dice: (_, { reply }) => reply(DiceReport, { count: 20 }),
     },
   });
 };
