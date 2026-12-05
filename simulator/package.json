@@ -9,23 +9,23 @@
     "preview": "vp preview"
   },
   "dependencies": {
-    "@orpc/client": "^1.15.6",
-    "@orpc/server": "^1.15.6",
-    "marked": "^18.1.1",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "shiki": "^4.5.0",
+    "@orpc/client": "^1.17.3",
+    "@orpc/server": "^1.17.3",
+    "marked": "^18.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/node": "^26.6.5",
-    "@types/react": "^19.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
+    "@vitejs/plugin-react": "^6.3.1",
     "disact": "workspace:*",
-    "discord-api-types": "^0.38.56",
-    "tailwindcss": "^4.3.3",
+    "discord-api-types": "^0.38.62",
+    "tailwindcss": "^4.3.5",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }
