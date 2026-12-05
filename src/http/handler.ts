@@ -4,6 +4,7 @@ import {
   type InteractionResponse,
   type MessageData,
   responseFiles,
+  splitResponseFiles,
 } from "../runtime/message-body.ts";
 import { updateData } from "../runtime/responder.ts";
 import {
@@ -201,7 +202,8 @@ export const createInteractionHandler = (
         await sendInteractionCallback(interaction, response, options.rest);
         return new Response(null, { status: 202 });
       }
-      return Response.json(response);
+      // files: [] などが JSON に残らないよう、添付ファイルを取り除いてから返す
+      return Response.json(splitResponseFiles(response).response);
     } catch (error) {
       options.onError?.(error);
       return new Response("Internal Server Error", { status: 500 });

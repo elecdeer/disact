@@ -1,7 +1,11 @@
 import { assert, describe, expect, test } from "vite-plus/test";
 import type { MessageFileData } from "../core/components/message.ts";
 import {
+  applyReuse,
+  createAttachmentTracker,
   encodeBody,
+  fileBlob,
+  prepareUploads,
   responseFiles,
   splitFiles,
   splitResponseFiles,
@@ -64,8 +68,8 @@ describe("encodeBody", () => {
 
   test("添付ファイルがあれば payload_json と files[n] の multipart/form-data にする", async () => {
     const encoded = encodeBody({ attachments: [{ id: 0, filename: "a.txt" }] }, [
-      { name: "a.txt", data: "hello" },
-      { name: "b.bin", data: new Uint8Array([1, 2, 3]) },
+      { name: "a.txt", blob: new Blob(["hello"]) },
+      { name: "b.bin", blob: new Blob([new Uint8Array([1, 2, 3])]) },
     ]);
     assert(encoded.body instanceof FormData);
     const first = encoded.body.get("files[0]");
@@ -101,5 +105,97 @@ describe("toBlob", () => {
       same: true,
       texts: ["u8", "view", "text"],
     });
+  });
+});
+
+describe("applyReuse", () => {
+  test("reuse を指定し、同じ名前の添付があるファイルだけを既存の id で残す", () => {
+    const files = [
+      { name: "kept.png", data: "a", description: "残す", reuse: true },
+      { name: "new.png", data: "b", reuse: true },
+      { name: "plain.png", data: "c" },
+    ];
+    const existing = new Map([
+      ["kept.png", "111"],
+      ["plain.png", "222"],
+    ]);
+
+    const result = applyReuse({ components: [], files }, existing);
+
+    expect(result).toStrictEqual({
+      components: [],
+      attachments: [{ id: "111", filename: "kept.png", description: "残す" }],
+      files: [files[1], files[2]],
+    });
+  });
+
+  test("使い回すものが無ければそのまま返す", () => {
+    const data = { files: [{ name: "a.png", data: "a", reuse: true }] };
+
+    expect(applyReuse(data, new Map())).toBe(data);
+  });
+
+  test("splitFiles は、残す添付に続けてアップロードするファイルを files[n] の n で並べる", () => {
+    const data = applyReuse(
+      {
+        files: [
+          { name: "kept.png", data: "a", reuse: true },
+          { name: "new.png", data: "b" },
+        ],
+      },
+      new Map([["kept.png", "111"]]),
+    );
+
+    expect(splitFiles(data).data.attachments).toStrictEqual([
+      { id: "111", filename: "kept.png", description: undefined },
+      { id: 0, filename: "new.png", description: undefined },
+    ]);
+  });
+});
+
+describe("createAttachmentTracker", () => {
+  test("返されたメッセージの添付を覚え、返されなければ使い回した添付だけを覚える", () => {
+    const tracker = createAttachmentTracker([{ id: "1", filename: "a.png" }]);
+    const initial = new Map(tracker.existing());
+
+    tracker.record(undefined, undefined);
+    const unchanged = new Map(tracker.existing());
+    tracker.record(
+      [
+        { id: "1", filename: "a.png" },
+        { id: 0, filename: "b.png" },
+      ],
+      undefined,
+    );
+    const withoutReturned = new Map(tracker.existing());
+    tracker.record(undefined, [{ id: "9", filename: "b.png" }]);
+
+    expect({
+      initial,
+      unchanged,
+      withoutReturned,
+      returned: new Map(tracker.existing()),
+    }).toStrictEqual({
+      initial: new Map([["a.png", "1"]]),
+      unchanged: new Map([["a.png", "1"]]),
+      // 新しくアップロードした b.png は id が分からないので覚えない
+      withoutReturned: new Map([["a.png", "1"]]),
+      returned: new Map([["b.png", "9"]]),
+    });
+  });
+});
+
+describe("fileBlob / prepareUploads", () => {
+  test("中身が関数なら呼んだ結果を使う", async () => {
+    const uploads = await prepareUploads([
+      { name: "lazy.txt", data: async () => "lazy" },
+      { name: "plain.txt", data: "plain" },
+    ]);
+
+    expect({
+      names: uploads.map((upload) => upload.name),
+      texts: await Promise.all(uploads.map((upload) => upload.blob.text())),
+      direct: await (await fileBlob(() => new Uint8Array([104, 105]))).text(),
+    }).toStrictEqual({ names: ["lazy.txt", "plain.txt"], texts: ["lazy", "plain"], direct: "hi" });
   });
 });

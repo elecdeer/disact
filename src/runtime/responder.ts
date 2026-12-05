@@ -1,7 +1,14 @@
 import type { APIMessage, APIModalInteractionResponseCallbackData } from "discord-api-types/v10";
 import { DisactError } from "../core/errors.ts";
 import type { SerializedMessage } from "../core/components/message.ts";
-import type { InteractionResponse, MessageData } from "./message-body.ts";
+import {
+  applyReuse,
+  createAttachmentTracker,
+  type ExistingAttachment,
+  type InteractionResponse,
+  type MessageData,
+  splitFiles,
+} from "./message-body.ts";
 import { createInteractionWebhook, type DiscordRestOptions } from "./rest.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
@@ -32,11 +39,23 @@ export interface Responder {
  * Responder を作る。
  */
 export const createResponder = (
-  interaction: { readonly application_id: string; readonly token: string },
+  interaction: {
+    readonly application_id: string;
+    readonly token: string;
+    /** 操作されたメッセージ。添付ファイルを reuse で使い回すのに使う */
+    readonly message?: { readonly attachments?: readonly ExistingAttachment[] };
+  },
   rest: DiscordRestOptions = {},
 ): Responder => {
   const initial = Promise.withResolvers<InteractionResponse>();
-  const webhook = createInteractionWebhook(interaction.application_id, interaction.token, rest);
+  // 部品の操作では、元のメッセージは操作されたメッセージ（type 6 / 7 の応答はそれを編集する）
+  const tracker = createAttachmentTracker(interaction.message?.attachments);
+  const webhook = createInteractionWebhook(
+    interaction.application_id,
+    interaction.token,
+    rest,
+    tracker,
+  );
   let responded = false;
 
   /**
@@ -53,8 +72,14 @@ export const createResponder = (
     initial: initial.promise,
     responded: () => responded,
     update: async (message) => {
-      const data = updateData(message);
-      if (!respond({ type: 7, data })) await webhook.editOriginal(data);
+      if (responded) {
+        await webhook.editOriginal(updateData(message));
+        return;
+      }
+      const data = applyReuse(updateData(message), tracker.existing());
+      respond({ type: 7, data });
+      // 最初の応答では Discord から添付の id が返らないので、新しくアップロードしたものは次に送り直す
+      tracker.record(splitFiles(data).data.attachments, undefined);
     },
     ephemeral: async (content) => {
       const data = { content, flags: FLAG_EPHEMERAL, allowed_mentions: { parse: [] } };

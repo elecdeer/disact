@@ -21,9 +21,18 @@ export type MessageFileData = Blob | ArrayBuffer | Uint8Array | string;
 export interface MessageFile {
   /** ファイル名。コンポーネントからは `attachment://<name>` で参照する */
   readonly name: string;
-  readonly data: MessageFileData;
+  /**
+   * 中身。関数を渡すと、アップロードするときにだけ呼ぶ（reuse で使い回すときは呼ばない）。
+   * 画像の生成など、重い処理を省くのに使う
+   */
+  readonly data: MessageFileData | (() => MessageFileData | Promise<MessageFileData>);
   /** 代替テキスト（最大 1024 文字） */
   readonly description?: string;
+  /**
+   * 元のメッセージに同じ名前の添付があれば、アップロードし直さずにそれを残す。無ければアップロードする。
+   * 中身を比べずに名前だけで決めるので、中身が変わりうるファイルには付けない
+   */
+  readonly reuse?: boolean;
 }
 
 /** メッセージの送信・更新に使う JSON と添付ファイル */

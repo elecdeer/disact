@@ -21,6 +21,7 @@ import {
   type ModalInputValue,
   TEST_USER,
 } from "./index.ts";
+import { resolveMessageFiles } from "./attachments.ts";
 import { createMockRest } from "./mock-rest.ts";
 import {
   type ButtonInfo,
@@ -147,8 +148,8 @@ export const renderView = async <P extends object>(
    * 表示中のメッセージを、編集や更新の内容で置き換える。
    */
   const applyEdit = (data: MessageData): void => {
-    // Discord と同じく、添付ファイルを送らない編集では以前の添付が残る
-    const files = data.files ?? message.files;
+    // Discord と同じく、添付ファイルを送らない編集では以前の添付が残り、reuse で指定した添付も残る
+    const files = resolveMessageFiles(data, message.files);
     message = {
       flags: data.flags ?? message.flags,
       components: data.components ?? message.components,

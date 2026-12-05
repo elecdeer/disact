@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createBackgroundTasks } from "./background.ts";
+import { createAttachmentTracker } from "./message-body.ts";
 import { createInteractionWebhook, DiscordApiError, sendInteractionCallback } from "./rest.ts";
 
 /**
@@ -141,6 +142,68 @@ describe("createInteractionWebhook", () => {
       ],
       distinct: true,
     });
+  });
+
+  test("reuse を指定したファイルは、編集で返された添付の id を使い、アップロードせずに残す", async () => {
+    const { fetch, calls } = createFetch([
+      Response.json({ attachments: [{ id: "111", filename: "a.png" }] }),
+    ]);
+    const webhook = createInteractionWebhook("app", "token", { fetch });
+    const render = vi.fn(() => "png");
+    const files = [{ name: "a.png", data: render, reuse: true }];
+
+    await webhook.editOriginal({ components: [], files });
+    await webhook.editOriginal({ components: [], files });
+
+    expect({
+      bodies: calls.map(({ body, contentType }) => ({ body, contentType })),
+      rendered: render.mock.calls.length,
+    }).toStrictEqual({
+      bodies: [
+        {
+          body: {
+            payload_json: {
+              components: [],
+              attachments: [{ id: 0, filename: "a.png" }],
+            },
+            files: [["files[0]", "a.png"]],
+          },
+          contentType: null,
+        },
+        {
+          body: { components: [], attachments: [{ id: "111", filename: "a.png" }] },
+          contentType: "application/json",
+        },
+      ],
+      rendered: 1,
+    });
+  });
+
+  test("tracker を渡すと、元のメッセージに付いている添付から使い回す", async () => {
+    const { fetch, calls } = createFetch([new Response(null, { status: 204 })]);
+    const tracker = createAttachmentTracker([{ id: "5", filename: "a.png" }]);
+    const webhook = createInteractionWebhook("app", "token", { fetch }, tracker);
+
+    await webhook.editOriginal({ files: [{ name: "a.png", data: "png", reuse: true }] });
+
+    expect(calls.map((call) => call.body)).toStrictEqual([
+      { attachments: [{ id: "5", filename: "a.png" }] },
+    ]);
+  });
+
+  test("中身が関数のファイルは、429 で再試行しても 1 回だけ呼ぶ", async () => {
+    const { fetch } = createFetch([
+      Response.json({ retry_after: 0 }, { status: 429 }),
+      new Response(null, { status: 204 }),
+    ]);
+    const webhook = createInteractionWebhook("app", "token", { fetch, sleep: async () => {} });
+    const render = vi.fn(() => "x");
+
+    await webhook.followup({ files: [{ name: "a.txt", data: render }] });
+
+    expect({ requests: fetch.mock.calls.length, rendered: render.mock.calls.length }).toStrictEqual(
+      { requests: 2, rendered: 1 },
+    );
   });
 
   test("429 なら retry_after だけ待って再試行する", async () => {

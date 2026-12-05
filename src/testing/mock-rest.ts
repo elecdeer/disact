@@ -1,13 +1,14 @@
 import type { APIInteractionResponseCallbackData } from "discord-api-types/v10";
 import type { MessageFile } from "../core/components/message.ts";
 import type { InteractionResponse, MessageData } from "../runtime/message-body.ts";
-import { toBlob } from "../runtime/message-body.ts";
+import { attachmentIdOf, attachmentSizeOf, resolveMessageFiles } from "./attachments.ts";
 
 /** interaction token ごとの webhook の処理 */
 export interface MockWebhookHandlers {
   /**
    * PATCH /webhooks/{application}/{token}/messages/@original。
-   * multipart/form-data で送られた添付ファイルは files に入れて渡す
+   * multipart/form-data で送られた添付ファイルは files に入れて渡す。
+   * attachments には、残すよう指定された既存の添付（id が文字列）だけを残す（resolveMessageFiles で今の添付と合わせる）
    */
   readonly editOriginal: (data: MessageData) => void;
   /** POST /webhooks/{application}/{token}。添付ファイルは files に入れて渡す */
@@ -75,17 +76,18 @@ const readBody = (
 };
 
 /**
- * メッセージの JSON の attachments を、受け取ったファイルと組にして files にする。
- * 新しいファイルを指さない attachments（既存の添付の id）は無視する。
+ * メッセージの JSON の attachments のうち、新しいファイル（id が数値）を受け取ったファイルと組にして files にする。
+ * 既存の添付の id（文字列）は attachments に残す。
  */
 const attachFiles = (
   data: APIInteractionResponseCallbackData,
   received: ReadonlyMap<number, Blob>,
 ): MessageData => {
-  const { attachments, ...rest } = data;
+  const { attachments } = data;
   if (attachments === undefined) return data;
   const files = attachments.flatMap((attachment): MessageFile[] => {
-    const blob = received.get(Number(attachment.id));
+    if (typeof attachment.id !== "number") return [];
+    const blob = received.get(attachment.id);
     if (blob === undefined) return [];
     const name =
       attachment.filename ?? (blob instanceof File ? blob.name : `file-${attachment.id}`);
@@ -95,7 +97,11 @@ const attachFiles = (
         : { name, data: blob, description: attachment.description },
     ];
   });
-  return files.length === 0 ? rest : { ...rest, files };
+  return {
+    ...data,
+    attachments: attachments.filter((attachment) => typeof attachment.id === "string"),
+    files,
+  };
 };
 
 /**
@@ -106,11 +112,11 @@ const toApiMessage = (data: MessageData): APIInteractionResponseCallbackData => 
   if (files === undefined) return rest;
   return {
     ...rest,
-    attachments: files.map((file, index) => ({
-      id: String(index),
+    attachments: files.map((file) => ({
+      id: attachmentIdOf(file),
       filename: file.name,
       description: file.description,
-      size: toBlob(file.data).size,
+      size: attachmentSizeOf(file),
     })),
   };
 };
@@ -163,11 +169,13 @@ export const createMockRest = (): MockRest => {
     const data = attachFiles(body.json, body.files);
     if (method === "PATCH" && original) {
       handler.editOriginal(data);
-      return Response.json(toApiMessage(data));
+      // Discord と同じく編集後のメッセージを返す（新しい添付の id を reuse で使えるように）
+      return Response.json(toApiMessage(handler.getOriginal()));
     }
     if (method === "POST" && !original) {
       handler.followup(data);
-      return Response.json(toApiMessage(data));
+      const files = resolveMessageFiles(data, undefined);
+      return Response.json(toApiMessage(files === undefined ? data : { ...data, files }));
     }
     return new Response("Method Not Allowed", { status: 405 });
   };

@@ -20,7 +20,7 @@ import {
   useState,
 } from "../index.ts";
 import type { DisactNode } from "../core/element.ts";
-import { toBlob } from "../runtime/message-body.ts";
+import { fileBlob } from "../runtime/message-body.ts";
 import { TEST_USER } from "./index.ts";
 import { renderView } from "./render-view.ts";
 
@@ -209,7 +209,9 @@ describe("renderView", () => {
      * 添付ファイルの名前と中身を読む。
      */
     const read = () =>
-      Promise.all(screen.files().map(async (file) => [file.name, await toBlob(file.data).text()]));
+      Promise.all(
+        screen.files().map(async (file) => [file.name, await (await fileBlob(file.data)).text()]),
+      );
     const initial = await read();
     await user.click("更新");
     const flushed = await read();
@@ -228,6 +230,65 @@ describe("renderView", () => {
         "[添付ファイル]",
         "  report.txt (集計)",
       ].join("\n"),
+    });
+  });
+
+  test("reuse を指定した添付は、更新しても使い回し、中身の関数を呼び直さない", async () => {
+    const gate = Promise.withResolvers<void>();
+    let rendered = 0;
+    /**
+     * 重い生成処理の代わり。呼ばれた回数を数える。
+     */
+    const renderLogo = () => {
+      rendered += 1;
+      return "logo";
+    };
+    const Board = defineView("reuse-board", () => {
+      const [round, setRound] = useState(1);
+      return (
+        <Message
+          files={[
+            { name: "logo.png", data: renderLogo, reuse: true },
+            { name: "score.txt", data: `round ${round}` },
+          ]}
+        >
+          <File url="attachment://logo.png" />
+          <File url="attachment://score.txt" />
+          <ActionRow>
+            <Button
+              onClick={async (event) => {
+                setRound(2);
+                await event.flush();
+                await gate.promise;
+                setRound(3);
+              }}
+            >
+              次へ
+            </Button>
+          </ActionRow>
+        </Message>
+      );
+    });
+    const { screen, user, settle } = await renderView(Board, {}, { dev: true });
+    const logo = () => screen.files().find((file) => file.name === "logo.png");
+    const initialLogo = logo();
+
+    await user.click("次へ");
+    gate.resolve();
+    await settle();
+    const score = screen.files().find((file) => file.name === "score.txt");
+
+    expect({
+      sameLogo: logo() === initialLogo,
+      names: screen.files().map((file) => file.name),
+      score: score === undefined ? undefined : await (await fileBlob(score.data)).text(),
+      // 最初の描画と type 7 の応答は HTTP を通らず、webhook での編集では使い回すので、一度もアップロードしない
+      rendered,
+    }).toStrictEqual({
+      sameLogo: true,
+      names: ["logo.png", "score.txt"],
+      score: "round 3",
+      rendered: 0,
     });
   });
 

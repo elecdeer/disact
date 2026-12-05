@@ -15,7 +15,8 @@ import {
 } from "discord-api-types/v10";
 import type { SerializedMessage } from "../core/components/message.ts";
 import type { Disact, RenderMessageOptions } from "../runtime/app.ts";
-import { type InteractionResponse, toBlob } from "../runtime/message-body.ts";
+import type { InteractionResponse } from "../runtime/message-body.ts";
+import { attachmentIdOf, attachmentSizeOf, resolveMessageFiles } from "./attachments.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 
 /** テスト用の既定のユーザー */
@@ -75,14 +76,17 @@ const createTestMessage = (
   mention_everyone: false,
   mentions: [],
   mention_roles: [],
-  attachments: (message.files ?? []).map((file, index) => ({
-    id: `60000000000000000${index}`,
-    filename: file.name,
-    description: file.description,
-    size: toBlob(file.data).size,
-    url: `https://cdn.discordapp.com/attachments/${CHANNEL.id}/60000000000000000${index}/${file.name}`,
-    proxy_url: `https://media.discordapp.net/attachments/${CHANNEL.id}/60000000000000000${index}/${file.name}`,
-  })),
+  attachments: (message.files ?? []).map((file) => {
+    const id = attachmentIdOf(file);
+    return {
+      id,
+      filename: file.name,
+      description: file.description,
+      size: attachmentSizeOf(file),
+      url: `https://cdn.discordapp.com/attachments/${CHANNEL.id}/${id}/${file.name}`,
+      proxy_url: `https://media.discordapp.net/attachments/${CHANNEL.id}/${id}/${file.name}`,
+    };
+  }),
   embeds: [],
   pinned: false,
   type: 0,
@@ -327,11 +331,8 @@ export const createTestSession = async <P extends object>(
    */
   const apply = (response: InteractionResponse | undefined): InteractionResult => {
     if (response?.type === 7 && response.data !== undefined) {
-      const {
-        flags = message.flags,
-        components = message.components,
-        files = message.files,
-      } = response.data;
+      const { flags = message.flags, components = message.components } = response.data;
+      const files = resolveMessageFiles(response.data, message.files);
       message =
         files === undefined
           ? { ...message, flags, components }

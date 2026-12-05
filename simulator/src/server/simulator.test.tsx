@@ -206,6 +206,56 @@ describe("シミュレータと disact の Bot", () => {
     });
   });
 
+  test("reuse を指定した添付は、更新しても同じ添付を残す", async () => {
+    const Board = defineView("board", () => {
+      const [round, setRound] = useState(1);
+      return (
+        <Message
+          files={[
+            { name: "logo.png", data: "logo", reuse: true },
+            { name: "score.txt", data: `round ${round}` },
+          ]}
+        >
+          <File url="attachment://logo.png" />
+          <File url="attachment://score.txt" />
+          <ActionRow>
+            <Button onClick={() => setRound((r) => r + 1)}>次へ</Button>
+          </ActionRow>
+        </Message>
+      );
+    });
+    const { simulator } = setup({ board: Board });
+    /**
+     * 添付のファイル名と id の対応を読む。
+     */
+    const idsOf = (message: SimMessage | undefined) =>
+      Object.fromEntries((message?.attachments ?? []).map((item) => [item.filename, item.id]));
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "board",
+    });
+    const [created] = simulator.getState().messages;
+    await simulator.handleAction({
+      kind: "component",
+      userId: TESTER,
+      messageId: created?.id ?? "",
+      customId: buttonOf(created, "次へ"),
+      componentType: 2,
+    });
+    const [updated] = simulator.getState().messages;
+    const before = idsOf(created);
+    const after = idsOf(updated);
+
+    expect({
+      logo: after["logo.png"] === before["logo.png"],
+      score: after["score.txt"] !== before["score.txt"],
+      names: Object.keys(after).sort(),
+    }).toStrictEqual({ logo: true, score: true, names: ["logo.png", "score.txt"] });
+  });
+
   test("ほかのユーザーが押すと、そのユーザーにだけ見えるエラーが届く", async () => {
     const { simulator } = setup({ counter: Counter });
     await simulator.handleAction({

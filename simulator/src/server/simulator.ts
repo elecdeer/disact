@@ -886,12 +886,14 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         const edited =
           context?.originalMessageId !== undefined &&
           editMessage(context.originalMessageId, data, files);
+        const message = messages.find((candidate) => candidate.id === context?.originalMessageId);
         return {
           response:
             context === undefined
               ? unknownWebhook
-              : edited
-                ? { status: 200, body: data }
+              : edited && message !== undefined
+                ? // Discord と同じく編集後のメッセージを返す（Bot が添付の id を reuse で使えるように）
+                  { status: 200, body: apiMessage(message) }
                 : { status: 404, body: { message: "Unknown Message", code: 10008 } },
           summary: "元のメッセージを編集",
           interactionId: token,
@@ -940,7 +942,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         const message = addMessage({ ...context, kind: "component" }, data, "ok", files);
         relate(token, message.id);
         return {
-          response: { status: 200, body: data },
+          response: { status: 200, body: apiMessage(message) },
           summary: "追加のメッセージ",
           interactionId: token,
         };
