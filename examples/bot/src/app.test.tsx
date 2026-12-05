@@ -173,4 +173,12 @@ describe("DiceReport", () => {
       title: "## 🎲 サイコロを 5 回振りました（2 回目）",
     });
   });
+
+  test("1〜6 のどの目も出る", async () => {
+    const { screen } = await renderView(DiceReport, { count: 60 });
+    const { lines } = await readCsv(screen.files());
+    const faces = new Set(lines.slice(1).map((line) => line.split(",")[1]));
+
+    expect([...faces].sort()).toStrictEqual(["1", "2", "3", "4", "5", "6"]);
+  });
 });

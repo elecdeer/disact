@@ -247,9 +247,10 @@ export const ServerStatus = defineView("status", (props: { delayMs: number }) =>
 const rollDice = (count: number, seed: number): number[] => {
   let value = seed;
   return Array.from({ length: count }, () => {
-    // 線形合同法。サンプルなので乱数の質は問わない
-    value = (value * 1103515245 + 12345) % 2147483648;
-    return (value % 6) + 1;
+    // 線形合同法。普通の掛け算は 2^53 を超えて下位のビットが落ちるので、32 ビットの整数の掛け算にする。
+    // 法が 2 の累乗の線形合同法は下位のビットの周期が短いので、上位のビットから目を決める
+    value = (Math.imul(value, 1103515245) + 12345) & 0x7fffffff;
+    return Math.floor((value / 0x80000000) * 6) + 1;
   });
 };
 
