@@ -81,6 +81,22 @@ export default defineConfig({
     },
   },
   fmt: {},
+  run: {
+    tasks: {
+      build: {
+        command: "vp pack",
+      },
+      // examples と simulator は workspace の disact を dist 経由で参照するので、先にビルドする
+      check: {
+        command: "vp check",
+        dependsOn: ["build"],
+      },
+      test: {
+        command: "vp test",
+        dependsOn: ["build"],
+      },
+    },
+  },
   staged: {
     "*": "vp check --fix",
   },
