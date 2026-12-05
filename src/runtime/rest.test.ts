@@ -9,16 +9,38 @@ const urlOf = (input: string | URL | Request): string =>
   typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 
 /**
+ * fetch に渡された body を、比べやすい形にする。
+ * multipart/form-data は payload_json の JSON と、ファイルのフィールド名・ファイル名の組にする。
+ */
+const readBody = (body: RequestInit["body"]): unknown => {
+  if (typeof body === "string") return JSON.parse(body);
+  if (!(body instanceof FormData)) return undefined;
+  const payload = body.get("payload_json");
+  return {
+    payload_json: typeof payload === "string" ? JSON.parse(payload) : undefined,
+    files: [...body.entries()].flatMap(([name, value]) =>
+      value instanceof File ? [[name, value.name]] : [],
+    ),
+  };
+};
+
+/**
  * 呼び出しを記録し、順に responses を返す fetch を作る。
  */
 const createFetch = (responses: readonly Response[]) => {
-  const calls: { url: string; method: string | undefined; body: unknown }[] = [];
+  const calls: {
+    url: string;
+    method: string | undefined;
+    body: unknown;
+    contentType: string | null;
+  }[] = [];
   let index = 0;
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     calls.push({
       url: urlOf(input),
       method: init?.method,
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      body: readBody(init?.body),
+      contentType: new Headers(init?.headers).get("content-type"),
     });
     const response = responses[Math.min(index, responses.length - 1)];
     index += 1;
@@ -40,11 +62,13 @@ describe("createInteractionWebhook", () => {
         url: "https://discord.com/api/v10/webhooks/app/token/messages/@original",
         method: "PATCH",
         body: { content: "edit" },
+        contentType: "application/json",
       },
       {
         url: "https://discord.com/api/v10/webhooks/app/token",
         method: "POST",
         body: { content: "followup" },
+        contentType: "application/json",
       },
     ]);
   });
@@ -62,8 +86,60 @@ describe("createInteractionWebhook", () => {
           url: "https://discord.com/api/v10/webhooks/app/token/messages/@original",
           method: "GET",
           body: undefined,
+          contentType: null,
         },
       ],
+    });
+  });
+
+  test("添付ファイルがあれば、編集と追加のメッセージを multipart/form-data で送る", async () => {
+    const { fetch, calls } = createFetch([new Response(null, { status: 204 })]);
+    const webhook = createInteractionWebhook("app", "token", { fetch });
+    const files = [{ name: "a.txt", data: "a", description: "説明" }];
+
+    await webhook.editOriginal({ components: [], files });
+    await webhook.followup({ components: [], files });
+
+    const expected = {
+      payload_json: {
+        components: [],
+        attachments: [{ id: 0, filename: "a.txt", description: "説明" }],
+      },
+      files: [["files[0]", "a.txt"]],
+    };
+    expect(
+      calls.map(({ method, body, contentType }) => ({ method, body, contentType })),
+    ).toStrictEqual([
+      { method: "PATCH", body: expected, contentType: null },
+      { method: "POST", body: expected, contentType: null },
+    ]);
+  });
+
+  test("multipart/form-data のリクエストも、429 なら body を作り直して再試行する", async () => {
+    const { fetch, calls } = createFetch([
+      Response.json({ retry_after: 0 }, { status: 429 }),
+      new Response(null, { status: 204 }),
+    ]);
+    const webhook = createInteractionWebhook("app", "token", { fetch, sleep: async () => {} });
+
+    await webhook.editOriginal({ files: [{ name: "a.txt", data: "a" }] });
+
+    const bodies = fetch.mock.calls.map(([, init]) => init?.body);
+    expect({
+      calls: calls.map((call) => call.body),
+      distinct: bodies[0] !== bodies[1],
+    }).toStrictEqual({
+      calls: [
+        {
+          payload_json: { attachments: [{ id: 0, filename: "a.txt" }] },
+          files: [["files[0]", "a.txt"]],
+        },
+        {
+          payload_json: { attachments: [{ id: 0, filename: "a.txt" }] },
+          files: [["files[0]", "a.txt"]],
+        },
+      ],
+      distinct: true,
     });
   });
 
@@ -104,6 +180,32 @@ describe("sendInteractionCallback", () => {
         url: "https://discord.com/api/v10/interactions/1/t/callback",
         method: "POST",
         body: { type: 6 },
+        contentType: "application/json",
+      },
+    ]);
+  });
+
+  test("添付ファイルのある応答は multipart/form-data で送る", async () => {
+    const { fetch, calls } = createFetch([new Response(null, { status: 204 })]);
+
+    await sendInteractionCallback(
+      { id: "1", token: "t" },
+      { type: 4, data: { components: [], files: [{ name: "a.png", data: "png" }] } },
+      { fetch },
+    );
+
+    expect(calls).toStrictEqual([
+      {
+        url: "https://discord.com/api/v10/interactions/1/t/callback",
+        method: "POST",
+        body: {
+          payload_json: {
+            type: 4,
+            data: { components: [], attachments: [{ id: 0, filename: "a.png" }] },
+          },
+          files: [["files[0]", "a.png"]],
+        },
+        contentType: null,
       },
     ]);
   });

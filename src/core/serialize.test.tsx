@@ -1,3 +1,4 @@
+import type { APIFileComponent } from "discord-api-types/v10";
 import { describe, expect, test } from "vite-plus/test";
 import {
   ActionRow,
@@ -152,6 +153,96 @@ describe("serializeMessage", () => {
 
     test("中身が空ならエラーにする", async () => {
       await expect(toMessage(null)).rejects.toThrowError("子の要素は 1 個以上必要です（0 個）");
+    });
+
+    test("files を指定すると添付ファイルを持ち、指定しなければ files を持たない", async () => {
+      const image = new Blob(["png"], { type: "image/png" });
+      const withFiles = await toMessage(
+        <Message files={[{ name: "a.png", data: image, description: "画像" }]}>
+          <File url="attachment://a.png" />
+        </Message>,
+      );
+      const withEmpty = await toMessage(
+        <Message files={[]}>
+          <TextDisplay>hi</TextDisplay>
+        </Message>,
+      );
+
+      expect({ withFiles: withFiles.files, withEmpty: "files" in withEmpty }).toStrictEqual({
+        withFiles: [{ name: "a.png", data: image, description: "画像" }],
+        withEmpty: false,
+      });
+    });
+
+    test("添付ファイルの名前が重複したらエラーにする", async () => {
+      await expect(
+        toMessage(
+          <Message
+            files={[
+              { name: "a.txt", data: "1" },
+              { name: "a.txt", data: "2" },
+            ]}
+          >
+            <TextDisplay>hi</TextDisplay>
+          </Message>,
+        ),
+      ).rejects.toThrowError("添付ファイルの名前「a.txt」が重複しています");
+    });
+
+    test("添付ファイルの description は最大 1024 文字", async () => {
+      await expect(
+        toMessage(
+          <Message files={[{ name: "a.txt", data: "1", description: "x".repeat(1025) }]}>
+            <TextDisplay>hi</TextDisplay>
+          </Message>,
+        ),
+      ).rejects.toThrowError("files の description は最大 1024 文字です（1025 文字）");
+    });
+  });
+
+  describe("attachment:// の参照の検証", () => {
+    /**
+     * 開発時のチェックを有効にしてメッセージの JSON にする。
+     */
+    const toDevMessage = async (node: DisactNode) =>
+      serializeMessage(await renderToTree(node), { customId: pathCustomId, dev: true });
+
+    test("開発時は、files に無いファイルを参照していればエラーにする", async () => {
+      await expect(
+        toDevMessage(
+          <Message files={[{ name: "a.png", data: "" }]}>
+            <Section accessory={<Thumbnail url="attachment://a.png" />}>
+              <TextDisplay>hi</TextDisplay>
+            </Section>
+            <MediaGallery>
+              <MediaGalleryItem url="attachment://b.png" />
+            </MediaGallery>
+            <File url="attachment://c.zip" />
+          </Message>,
+        ),
+      ).rejects.toThrowError(
+        "attachment://b.png・attachment://c.zip で参照しているファイルが <Message files> にありません",
+      );
+    });
+
+    test("Raw で書いた部品の参照も確かめ、本文の中の文字列は参照として扱わない", async () => {
+      const raw: APIFileComponent = { type: 13, file: { url: "attachment://raw.zip" } };
+
+      await expect(
+        toDevMessage(
+          <Message files={[{ name: "raw.zip", data: "" }]}>
+            <TextDisplay>attachment://not-a-reference.png</TextDisplay>
+            <Raw component={raw} />
+          </Message>,
+        ),
+      ).resolves.toBeDefined();
+      await expect(toDevMessage(<Raw component={raw} />)).rejects.toThrowError(
+        "attachment://raw.zip で参照しているファイルが <Message files> にありません",
+      );
+    });
+
+    test("開発時でなければ確かめない", async () => {
+      await expect(toMessage(<File url="attachment://missing.zip" />)).resolves.toBeDefined();
     });
   });
 

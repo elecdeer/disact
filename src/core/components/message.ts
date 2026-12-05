@@ -4,16 +4,35 @@ import { createHost } from "../host.ts";
 import { File, MediaGallery, Separator, TextDisplay } from "./content.ts";
 import { ActionRow, Container, Section } from "./layout.ts";
 import { Raw } from "./raw.ts";
+import { checkMaxLength } from "./validate.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
 const FLAG_SUPPRESS_NOTIFICATIONS = 1 << 12;
 const FLAG_IS_COMPONENTS_V2 = 1 << 15;
+const MAX_FILE_DESCRIPTION = 1024;
 
-/** メッセージの送信・更新に使う JSON */
+/**
+ * 添付ファイルの中身。Web 標準の型だけを受け付ける（Workers と Node.js の両方で扱えるようにするため）。
+ * 文字列は UTF-8 のテキストとして送る
+ */
+export type MessageFileData = Blob | ArrayBuffer | Uint8Array | string;
+
+/** メッセージに添付するファイル */
+export interface MessageFile {
+  /** ファイル名。コンポーネントからは `attachment://<name>` で参照する */
+  readonly name: string;
+  readonly data: MessageFileData;
+  /** 代替テキスト（最大 1024 文字） */
+  readonly description?: string;
+}
+
+/** メッセージの送信・更新に使う JSON と添付ファイル */
 export interface SerializedMessage {
   readonly flags: number;
   readonly components: APIMessageTopLevelComponent[];
   readonly allowed_mentions: APIAllowedMentions;
+  /** 添付ファイル。添付が無ければ持たない */
+  readonly files?: readonly MessageFile[];
 }
 
 export interface MessageProps {
@@ -23,6 +42,11 @@ export interface MessageProps {
   readonly suppressNotifications?: boolean;
   /** メンションで通知する対象。省略時は誰にも通知しない */
   readonly allowedMentions?: APIAllowedMentions;
+  /**
+   * 添付するファイル。File・Thumbnail・MediaGalleryItem から `attachment://<name>` で参照する。
+   * 指定した描画では、更新のたびにアップロードし直し、以前の添付を置き換える
+   */
+  readonly files?: readonly MessageFile[];
   readonly children?: DisactNode;
 }
 
@@ -42,11 +66,22 @@ export const Message = createHost<MessageProps, SerializedMessage>({
     let flags = FLAG_IS_COMPONENTS_V2;
     if (props.ephemeral === true) flags |= FLAG_EPHEMERAL;
     if (props.suppressNotifications === true) flags |= FLAG_SUPPRESS_NOTIFICATIONS;
-    return {
+    const names = new Set<string>();
+    for (const file of props.files ?? []) {
+      if (names.has(file.name))
+        context.fail(node, `添付ファイルの名前「${file.name}」が重複しています`);
+      names.add(file.name);
+      checkMaxLength(context, node, "files の description", file.description, MAX_FILE_DESCRIPTION);
+    }
+    const message: SerializedMessage = {
       flags,
       components,
       // メッセージの編集時も、省略すると既定の解釈でメンションが通知されるため常に送る
       allowed_mentions: props.allowedMentions ?? { parse: [] },
     };
+    // 添付が無いメッセージは今までどおり JSON で送るので、空の files も持たせない
+    return props.files === undefined || props.files.length === 0
+      ? message
+      : { ...message, files: props.files };
   },
 });

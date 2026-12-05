@@ -1,11 +1,7 @@
-import type {
-  APIInteractionResponse,
-  APIInteractionResponseCallbackData,
-  APIMessage,
-  APIModalInteractionResponseCallbackData,
-} from "discord-api-types/v10";
+import type { APIMessage, APIModalInteractionResponseCallbackData } from "discord-api-types/v10";
 import { DisactError } from "../core/errors.ts";
 import type { SerializedMessage } from "../core/components/message.ts";
+import type { InteractionResponse, MessageData } from "./message-body.ts";
 import { createInteractionWebhook, type DiscordRestOptions } from "./rest.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
@@ -17,7 +13,7 @@ const FLAG_IS_COMPONENTS_V2 = 1 << 15;
  */
 export interface Responder {
   /** 最初の応答。いずれかの応答をした時点で解決する */
-  readonly initial: Promise<APIInteractionResponse>;
+  readonly initial: Promise<InteractionResponse>;
   /** 最初の応答を済ませたか */
   readonly responded: () => boolean;
   /** 元のメッセージを更新する */
@@ -39,14 +35,14 @@ export const createResponder = (
   interaction: { readonly application_id: string; readonly token: string },
   rest: DiscordRestOptions = {},
 ): Responder => {
-  const initial = Promise.withResolvers<APIInteractionResponse>();
+  const initial = Promise.withResolvers<InteractionResponse>();
   const webhook = createInteractionWebhook(interaction.application_id, interaction.token, rest);
   let responded = false;
 
   /**
    * まだ応答していなければ、response を最初の応答にする。応答できたら true を返す。
    */
-  const respond = (response: APIInteractionResponse): boolean => {
+  const respond = (response: InteractionResponse): boolean => {
     if (responded) return false;
     responded = true;
     initial.resolve(response);
@@ -82,9 +78,13 @@ export const createResponder = (
 /**
  * メッセージの更新に使う JSON にする。
  * 更新では ephemeral などのフラグを変えられないため、Components V2 のフラグだけを残す。
+ * 添付ファイルがあれば一緒に送る（無ければ attachments を送らないので、以前の添付は残る）。
  */
-export const updateData = (message: SerializedMessage): APIInteractionResponseCallbackData => ({
-  flags: message.flags & FLAG_IS_COMPONENTS_V2,
-  components: message.components,
-  allowed_mentions: message.allowed_mentions,
-});
+export const updateData = (message: SerializedMessage): MessageData => {
+  const data = {
+    flags: message.flags & FLAG_IS_COMPONENTS_V2,
+    components: message.components,
+    allowed_mentions: message.allowed_mentions,
+  };
+  return message.files === undefined ? data : { ...data, files: message.files };
+};

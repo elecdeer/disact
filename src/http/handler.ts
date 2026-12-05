@@ -1,12 +1,16 @@
-import type {
-  APIApplicationCommandInteraction,
-  APIInteraction,
-  APIInteractionResponse,
-  APIInteractionResponseCallbackData,
-} from "discord-api-types/v10";
+import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
 import { DEFAULT_DEFER_AFTER_MS, type Disact, SUSPENSE_MARGIN_MS } from "../runtime/app.ts";
+import {
+  type InteractionResponse,
+  type MessageData,
+  responseFiles,
+} from "../runtime/message-body.ts";
 import { updateData } from "../runtime/responder.ts";
-import { createInteractionWebhook, type DiscordRestOptions } from "../runtime/rest.ts";
+import {
+  createInteractionWebhook,
+  type DiscordRestOptions,
+  sendInteractionCallback,
+} from "../runtime/rest.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 import { importPublicKey, verifySignature } from "./verify.ts";
 
@@ -19,13 +23,13 @@ export interface CommandContext {
     view: ViewDefinition<P>,
     props: P,
     options?: { readonly ephemeral?: boolean },
-  ) => Promise<APIInteractionResponse>;
+  ) => Promise<InteractionResponse>;
 }
 
 export type CommandHandler = (
   interaction: APIApplicationCommandInteraction,
   context: CommandContext,
-) => APIInteractionResponse | Promise<APIInteractionResponse>;
+) => InteractionResponse | Promise<InteractionResponse>;
 
 export type CommandDefinition =
   | CommandHandler
@@ -43,7 +47,7 @@ export interface InteractionHandlerOptions {
   /** disact が処理しなかった interaction の応答を作る */
   readonly fallback?: (
     interaction: APIInteraction,
-  ) => APIInteractionResponse | undefined | Promise<APIInteractionResponse | undefined>;
+  ) => InteractionResponse | undefined | Promise<InteractionResponse | undefined>;
   /** コマンドの処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒 */
   readonly deferAfterMs?: number;
   readonly rest?: DiscordRestOptions;
@@ -75,7 +79,7 @@ export const createInteractionHandler = (
     interaction: APIApplicationCommandInteraction,
     definition: CommandDefinition,
     waitUntil: ((promise: Promise<unknown>) => void) | undefined,
-  ): Promise<APIInteractionResponse> => {
+  ): Promise<InteractionResponse> => {
     const handle = typeof definition === "function" ? definition : definition.handle;
     const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
     const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
@@ -88,7 +92,7 @@ export const createInteractionHandler = (
     // defer した後の返信（fallback）の編集と、Suspense の中身での編集が並行すると、
     // 後から送った中身の編集が先に反映され、fallback で上書きされうる。送った順に 1 つずつ送る
     let editing: Promise<void> = Promise.resolve();
-    const editOriginal = (data: APIInteractionResponseCallbackData): Promise<void> => {
+    const editOriginal = (data: MessageData): Promise<void> => {
       const edited = editing.then(() => webhook.editOriginal(data));
       editing = edited.catch(() => {});
       return edited;
@@ -122,9 +126,14 @@ export const createInteractionHandler = (
             `コマンド「${interaction.data.name}」が応答の期限を過ぎた後に、メッセージ以外の応答（type ${response.type}）を返しました`,
           );
         }
-        const { flags = 0, components = [], allowed_mentions } = response.data;
+        const { flags = 0, components = [], allowed_mentions, files } = response.data;
         await editOriginal(
-          updateData({ flags, components, allowed_mentions: allowed_mentions ?? { parse: [] } }),
+          updateData({
+            flags,
+            components,
+            allowed_mentions: allowed_mentions ?? { parse: [] },
+            ...(files === undefined ? {} : { files }),
+          }),
         );
       }),
     );
@@ -137,7 +146,7 @@ export const createInteractionHandler = (
   const respond = async (
     interaction: APIInteraction,
     context: RequestContext,
-  ): Promise<APIInteractionResponse | undefined> => {
+  ): Promise<InteractionResponse | undefined> => {
     switch (interaction.type) {
       case 1:
         return { type: 1 };
@@ -186,6 +195,12 @@ export const createInteractionHandler = (
     try {
       const response = await respond(interaction, context);
       if (response === undefined) return new Response("Unhandled interaction", { status: 400 });
+      if (responseFiles(response).length > 0) {
+        // HTTP レスポンスとして返せるのは JSON だけなので、添付ファイルのある応答は callback エンドポイントに
+        // multipart/form-data で送り、元のリクエストには本文の無い 202 を返す（Discord のドキュメントに従う）
+        await sendInteractionCallback(interaction, response, options.rest);
+        return new Response(null, { status: 202 });
+      }
       return Response.json(response);
     } catch (error) {
       options.onError?.(error);

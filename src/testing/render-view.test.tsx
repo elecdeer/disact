@@ -5,6 +5,8 @@ import {
   Container,
   defineModal,
   defineView,
+  File,
+  Message,
   Modal,
   mdText,
   Option,
@@ -18,6 +20,7 @@ import {
   useState,
 } from "../index.ts";
 import type { DisactNode } from "../core/element.ts";
+import { toBlob } from "../runtime/message-body.ts";
 import { TEST_USER } from "./index.ts";
 import { renderView } from "./render-view.ts";
 
@@ -175,6 +178,56 @@ describe("renderView", () => {
     expect({ during, after: screen.texts() }).toStrictEqual({
       during: ["処理中"],
       after: ["完了"],
+    });
+  });
+
+  test("添付ファイルを files で確かめられ、webhook での編集の添付も反映される", async () => {
+    const gate = Promise.withResolvers<void>();
+    const Report = defineView("attached-report", () => {
+      const [version, setVersion] = useState(1);
+      return (
+        <Message files={[{ name: "report.txt", data: `v${version}`, description: "集計" }]}>
+          <File url="attachment://report.txt" />
+          <ActionRow>
+            <Button
+              onClick={async (event) => {
+                setVersion(2);
+                await event.flush();
+                await gate.promise;
+                setVersion(3);
+              }}
+            >
+              更新
+            </Button>
+          </ActionRow>
+        </Message>
+      );
+    });
+    const { screen, user, settle } = await renderView(Report, {}, { dev: true });
+
+    /**
+     * 添付ファイルの名前と中身を読む。
+     */
+    const read = () =>
+      Promise.all(screen.files().map(async (file) => [file.name, await toBlob(file.data).text()]));
+    const initial = await read();
+    await user.click("更新");
+    const flushed = await read();
+    gate.resolve();
+    await settle();
+
+    expect({ initial, flushed, edited: await read(), debug: screen.debug() }).toStrictEqual({
+      initial: [["report.txt", "v1"]],
+      flushed: [["report.txt", "v2"]],
+      edited: [["report.txt", "v3"]],
+      debug: [
+        "[File attachment://report.txt]",
+        "[ActionRow]",
+        "  [Button secondary] 更新",
+        "",
+        "[添付ファイル]",
+        "  report.txt (集計)",
+      ].join("\n"),
     });
   });
 

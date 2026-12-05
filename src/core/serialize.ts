@@ -10,6 +10,7 @@ import {
   type HostDefinition,
   type HostNode,
   type HostOutput,
+  type NodePath,
   type RenderedNode,
   type SerializeContext,
   type TextNode,
@@ -25,7 +26,11 @@ export const MAX_CUSTOM_ID_LENGTH = 100;
 export interface SerializeOptions {
   /** interaction を受け取る要素の custom_id を決める */
   readonly customId: (node: HostNode, event: string) => string;
+  /** 開発時のチェック（attachment:// の参照先が files にあるかなど）を行う */
+  readonly dev?: boolean;
 }
+
+const ATTACHMENT_PREFIX = "attachment://";
 
 /**
  * 描画結果のツリーを、Discord に送るメッセージの JSON にする。
@@ -60,7 +65,39 @@ export const serializeMessage = (
       root.path,
     );
   }
+  if (options.dev === true) checkAttachmentReferences(message, root.path);
   return message;
+};
+
+/**
+ * `attachment://<ファイル名>` で参照しているファイルが、すべて files にあることを確かめる。
+ * 本番では確かめない（参照の取り違えは Discord がエラーにするか、表示されないだけで済むため）。
+ */
+const checkAttachmentReferences = (message: SerializedMessage, path: NodePath): void => {
+  const names = new Set((message.files ?? []).map((file) => file.name));
+  const missing = [...new Set(attachmentReferences(message.components))].filter(
+    (name) => !names.has(name),
+  );
+  if (missing.length > 0) {
+    throw new DisactError(
+      `${missing.map((name) => `attachment://${name}`).join("・")} で参照しているファイルが <Message files> にありません`,
+      path,
+    );
+  }
+};
+
+/**
+ * components の中の `attachment://<ファイル名>` の参照から、ファイル名を集める。
+ * Raw で書いた部品も含めるため、JSON をたどって url の値を探す（TextDisplay の本文などは参照ではないので見ない）。
+ */
+export const attachmentReferences = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.flatMap(attachmentReferences);
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, child]) =>
+    key === "url" && typeof child === "string" && child.startsWith(ATTACHMENT_PREFIX)
+      ? [child.slice(ATTACHMENT_PREFIX.length)]
+      : attachmentReferences(child),
+  );
 };
 
 /**

@@ -1,11 +1,9 @@
 import type {
   APIInteractionDataResolved,
-  APIInteractionResponse,
-  APIInteractionResponseCallbackData,
   APIModalInteractionResponseCallbackData,
   APIUser,
 } from "discord-api-types/v10";
-import type { SerializedMessage } from "../core/components/message.ts";
+import type { MessageFile, SerializedMessage } from "../core/components/message.ts";
 import {
   createDisact,
   DEFAULT_DEFER_AFTER_MS,
@@ -13,6 +11,7 @@ import {
   SUSPENSE_MARGIN_MS,
 } from "../runtime/app.ts";
 import { createBackgroundTasks } from "../runtime/background.ts";
+import type { InteractionResponse, MessageData } from "../runtime/message-body.ts";
 import { createMemoryStateStore } from "../runtime/store.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 import {
@@ -26,6 +25,7 @@ import { createMockRest } from "./mock-rest.ts";
 import {
   type ButtonInfo,
   collectContents,
+  formatFiles,
   formatMessage,
   formatModal,
   matchesText,
@@ -62,6 +62,8 @@ export interface Screen {
   readonly ephemerals: () => string[];
   /** TextDisplay の本文を表示順に返す */
   readonly texts: () => string[];
+  /** メッセージに添付されているファイルを返す */
+  readonly files: () => MessageFile[];
   /** 照合に一致する TextDisplay の本文を返す。無ければ例外 */
   readonly getByText: (matcher: TextMatcher) => string;
   readonly queryByText: (matcher: TextMatcher) => string | undefined;
@@ -144,18 +146,21 @@ export const renderView = async <P extends object>(
   /**
    * 表示中のメッセージを、編集や更新の内容で置き換える。
    */
-  const applyEdit = (data: APIInteractionResponseCallbackData): void => {
+  const applyEdit = (data: MessageData): void => {
+    // Discord と同じく、添付ファイルを送らない編集では以前の添付が残る
+    const files = data.files ?? message.files;
     message = {
       flags: data.flags ?? message.flags,
       components: data.components ?? message.components,
       allowed_mentions: data.allowed_mentions ?? message.allowed_mentions,
+      ...(files === undefined ? {} : { files }),
     };
   };
 
   /**
    * 追加のメッセージを受け取る。本人にだけ見えるものだけを記録する。
    */
-  const applyFollowup = (data: APIInteractionResponseCallbackData): void => {
+  const applyFollowup = (data: MessageData): void => {
     if (((data.flags ?? 0) & FLAG_EPHEMERAL) !== 0) ephemerals.push(data.content ?? "");
   };
 
@@ -176,7 +181,7 @@ export const renderView = async <P extends object>(
   /**
    * interaction への最初の応答を画面に反映する。
    */
-  const applyResponse = (response: APIInteractionResponse | undefined): void => {
+  const applyResponse = (response: InteractionResponse | undefined): void => {
     if (response === undefined) throw new Error("disact がこの操作を処理しませんでした");
     modal = undefined;
     if (response.type === 7 && response.data !== undefined) applyEdit(response.data);
@@ -198,9 +203,11 @@ export const renderView = async <P extends object>(
 
   const contents = () => collectContents(message.components);
   const debug = (): string =>
-    [formatMessage(message.components), ...(modal === undefined ? [] : [formatModal(modal)])].join(
-      "\n\n",
-    );
+    [
+      formatMessage(message.components),
+      ...(message.files === undefined ? [] : [formatFiles(message.files)]),
+      ...(modal === undefined ? [] : [formatModal(modal)]),
+    ].join("\n\n");
 
   /**
    * 見つからなかったときの例外を作る。現在の表示を含める。
@@ -242,6 +249,7 @@ export const renderView = async <P extends object>(
     },
     ephemerals: () => [...ephemerals],
     texts: () => [...contents().texts],
+    files: () => [...(message.files ?? [])],
     getByText: (matcher) =>
       queryByText(matcher) ?? throwError(notFound(`テキスト ${String(matcher)} `)),
     queryByText,
