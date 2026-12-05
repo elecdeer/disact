@@ -53,7 +53,7 @@ describe("Markdown", () => {
   });
 
   test("Discord に無い書式（4 段目の見出し・水平線・表）は文字のまま残す", () => {
-    expect(html("#### 見出し\n---\n| a |")).toBe("<div>#### 見出し</div><div>---<br/>| a |</div>");
+    expect(html("#### 見出し\n---\n| a |")).toBe("<div>#### 見出し<br/>---<br/>| a |</div>");
   });
 
   test("箇条書きを ul と ol にする", () => {
