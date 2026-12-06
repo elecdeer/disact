@@ -4,7 +4,7 @@ import type { SerializedMessage } from "../core/components/message.ts";
 import {
   applyReuse,
   createAttachmentTracker,
-  type ExistingAttachment,
+  messageAttachments,
   type InteractionResponse,
   type MessageData,
   splitFiles,
@@ -43,13 +43,13 @@ export const createResponder = (
     readonly application_id: string;
     readonly token: string;
     /** 操作されたメッセージ。添付ファイルを reuse で使い回すのに使う */
-    readonly message?: { readonly attachments?: readonly ExistingAttachment[] };
+    readonly message?: object;
   },
   rest: DiscordRestOptions = {},
 ): Responder => {
   const initial = Promise.withResolvers<InteractionResponse>();
   // 部品の操作では、元のメッセージは操作されたメッセージ（type 6 / 7 の応答はそれを編集する）
-  const tracker = createAttachmentTracker(interaction.message?.attachments);
+  const tracker = createAttachmentTracker(messageAttachments(interaction.message));
   const webhook = createInteractionWebhook(
     interaction.application_id,
     interaction.token,

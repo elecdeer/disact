@@ -144,20 +144,31 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * components の中の `attachment://<ファイル名>` を、添付ファイルの URL に置き換える。
- * 本物の Discord も、送られた参照を CDN の URL に置き換えて保存する。
+ * 本物の Discord も、送られた参照を CDN の URL に置き換えて保存し、メディアに attachment_id を付ける。
  */
 const resolveAttachmentUrls = (value: unknown, attachments: readonly SimAttachment[]): unknown => {
   if (Array.isArray(value)) return value.map((item) => resolveAttachmentUrls(item, attachments));
   if (!isRecord(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => {
-      if (key === "url" && typeof child === "string" && child.startsWith("attachment://")) {
-        const name = child.slice("attachment://".length);
-        return [key, attachments.find((item) => item.filename === name)?.url ?? child];
-      }
-      return [key, resolveAttachmentUrls(child, attachments)];
-    }),
+  const resolved = Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, resolveAttachmentUrls(child, attachments)]),
   );
+  const { url } = resolved;
+  if (typeof url !== "string" || !url.startsWith("attachment://")) return resolved;
+  const name = url.slice("attachment://".length);
+  const attachment = attachments.find((item) => item.filename === name);
+  return attachment === undefined
+    ? resolved
+    : { ...resolved, url: attachment.url, attachment_id: attachment.id };
+};
+
+/**
+ * components から参照している添付ファイル（メディアの attachment_id）の id を集める。
+ */
+const referencedAttachmentIds = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.flatMap(referencedAttachmentIds);
+  if (!isRecord(value)) return [];
+  const own = typeof value.attachment_id === "string" ? [value.attachment_id] : [];
+  return [...own, ...Object.values(value).flatMap(referencedAttachmentIds)];
 };
 
 /**
@@ -320,6 +331,18 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     permissions: "0",
   });
 
+  /**
+   * Bot に返すメッセージの attachments。本物の Discord と同じく、Components V2 のメッセージでは
+   * 部品から参照している添付を attachments に入れない（部品の attachment_id にだけある）。
+   */
+  const apiAttachments = (message: SimMessage) => {
+    if ((message.flags & (1 << 15)) === 0) return message.attachments.map(apiAttachment);
+    const referenced = new Set(referencedAttachmentIds(message.components));
+    return message.attachments
+      .filter((attachment) => !referenced.has(attachment.id))
+      .map(apiAttachment);
+  };
+
   const apiAttachment = (attachment: SimAttachment) => ({
     id: attachment.id,
     filename: attachment.filename,
@@ -341,7 +364,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
     mention_everyone: false,
     mentions: [],
     mention_roles: [],
-    attachments: message.attachments.map(apiAttachment),
+    attachments: apiAttachments(message),
     embeds: [],
     pinned: false,
     type: message.interaction === undefined ? 0 : 20,
@@ -918,7 +941,7 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
                       flags: message.flags,
                       content: message.content ?? "",
                       components: message.components,
-                      attachments: message.attachments.map(apiAttachment),
+                      attachments: apiAttachments(message),
                     },
                   },
           summary: "元のメッセージを取得",

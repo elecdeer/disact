@@ -21,6 +21,69 @@ export interface ExistingAttachment {
   readonly filename: string;
 }
 
+/**
+ * 添付ファイルの URL からファイル名を読む（https://cdn.discordapp.com/attachments/<channel>/<id>/<filename>?...）。
+ */
+const filenameOfUrl = (url: string): string | undefined => {
+  try {
+    // シミュレータは相対 URL の添付を返すので、基準の URL を付けて読む
+    const name = new URL(url, "https://discord.com").pathname.split("/").at(-1);
+    return name === undefined || name === "" ? undefined : decodeURIComponent(name);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * 部品の中から、添付ファイルを参照しているメディア（attachment_id と url を持つもの）を集める。
+ */
+const componentAttachments = (value: unknown): ExistingAttachment[] => {
+  if (Array.isArray(value)) return value.flatMap(componentAttachments);
+  if (typeof value !== "object" || value === null) return [];
+  const own =
+    "attachment_id" in value &&
+    "url" in value &&
+    typeof value.attachment_id === "string" &&
+    typeof value.url === "string"
+      ? [value.attachment_id, filenameOfUrl(value.url)]
+      : undefined;
+  const nested = Object.values(value).flatMap(componentAttachments);
+  return own?.[0] !== undefined && own[1] !== undefined
+    ? [{ id: own[0], filename: own[1] }, ...nested]
+    : nested;
+};
+
+/**
+ * Discord が返したメッセージ（または interaction の message）に付いている添付ファイルを読む。
+ * Components V2 のメッセージでは、部品から参照している添付は attachments に入らず、
+ * 部品のメディアの attachment_id にだけ入るので、両方から集める。
+ * attachments も components も無ければ（メッセージでなければ）undefined を返す。
+ */
+export const messageAttachments = (message: unknown): ExistingAttachment[] | undefined => {
+  if (typeof message !== "object" || message === null) return undefined;
+  if (!("attachments" in message) && !("components" in message)) return undefined;
+  const listed =
+    "attachments" in message && Array.isArray(message.attachments)
+      ? message.attachments.flatMap((attachment: unknown) =>
+          typeof attachment === "object" &&
+          attachment !== null &&
+          "id" in attachment &&
+          "filename" in attachment &&
+          typeof attachment.id === "string" &&
+          typeof attachment.filename === "string"
+            ? [{ id: attachment.id, filename: attachment.filename }]
+            : [],
+        )
+      : [];
+  const referenced = "components" in message ? componentAttachments(message.components) : [];
+  // 同じ添付が両方に出ることがあるので、ファイル名で 1 つにする
+  const byName = new Map<string, ExistingAttachment>();
+  for (const attachment of [...listed, ...referenced]) {
+    if (!byName.has(attachment.filename)) byName.set(attachment.filename, attachment);
+  }
+  return [...byName.values()];
+};
+
 /** アップロードするファイルの名前と中身 */
 export interface Upload {
   readonly name: string;

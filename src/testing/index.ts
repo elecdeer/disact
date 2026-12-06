@@ -16,7 +16,7 @@ import {
 import type { SerializedMessage } from "../core/components/message.ts";
 import type { Disact, RenderMessageOptions } from "../runtime/app.ts";
 import type { InteractionResponse } from "../runtime/message-body.ts";
-import { attachmentIdOf, attachmentSizeOf, resolveMessageFiles } from "./attachments.ts";
+import { resolveMessageFiles, TEST_CHANNEL_ID, withDiscordAttachments } from "./attachments.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 
 /** テスト用の既定のユーザー */
@@ -48,7 +48,7 @@ export interface ComponentInteractionInit {
   readonly token?: string;
 }
 
-const CHANNEL = { id: "200000000000000001", type: 0 } as const;
+const CHANNEL = { id: TEST_CHANNEL_ID, type: 0 } as const;
 const MEMBER_FIELDS = {
   roles: [],
   joined_at: "2026-01-01T00:00:00.000Z",
@@ -76,22 +76,14 @@ const createTestMessage = (
   mention_everyone: false,
   mentions: [],
   mention_roles: [],
-  attachments: (message.files ?? []).map((file) => {
-    const id = attachmentIdOf(file);
-    return {
-      id,
-      filename: file.name,
-      description: file.description,
-      size: attachmentSizeOf(file),
-      url: `https://cdn.discordapp.com/attachments/${CHANNEL.id}/${id}/${file.name}`,
-      proxy_url: `https://media.discordapp.net/attachments/${CHANNEL.id}/${id}/${file.name}`,
-    };
-  }),
   embeds: [],
   pinned: false,
   type: 0,
-  flags: message.flags,
-  components: message.components,
+  // Discord と同じく、部品から参照している添付は部品の attachment_id に、それ以外は attachments に入れる
+  ...withDiscordAttachments(
+    { flags: message.flags, components: message.components },
+    message.files,
+  ),
   interaction_metadata:
     invoker === undefined
       ? undefined
