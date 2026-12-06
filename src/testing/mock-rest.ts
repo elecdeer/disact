@@ -1,7 +1,7 @@
 import type { APIInteractionResponseCallbackData } from "discord-api-types/v10";
 import type { MessageFile } from "../core/components/message.ts";
 import type { InteractionResponse, MessageData } from "../runtime/message-body.ts";
-import { attachmentIdOf, attachmentSizeOf, resolveMessageFiles } from "./attachments.ts";
+import { resolveMessageFiles, withDiscordAttachments } from "./attachments.ts";
 
 /** interaction token ごとの webhook の処理 */
 export interface MockWebhookHandlers {
@@ -105,20 +105,12 @@ const attachFiles = (
 };
 
 /**
- * 今のメッセージを、Discord が返す JSON の形にする。添付ファイルは attachments の情報にする。
+ * 今のメッセージを、Discord が返す JSON の形にする。添付ファイルは attachments か部品の attachment_id にする。
  */
 const toApiMessage = (data: MessageData): APIInteractionResponseCallbackData => {
   const { files, ...rest } = data;
   if (files === undefined) return rest;
-  return {
-    ...rest,
-    attachments: files.map((file) => ({
-      id: attachmentIdOf(file),
-      filename: file.name,
-      description: file.description,
-      size: attachmentSizeOf(file),
-    })),
-  };
+  return withDiscordAttachments(rest, files);
 };
 
 /**

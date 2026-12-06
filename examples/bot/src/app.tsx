@@ -247,9 +247,10 @@ export const ServerStatus = defineView("status", (props: { delayMs: number }) =>
 const rollDice = (count: number, seed: number): number[] => {
   let value = seed;
   return Array.from({ length: count }, () => {
-    // 線形合同法。サンプルなので乱数の質は問わない
-    value = (value * 1103515245 + 12345) % 2147483648;
-    return (value % 6) + 1;
+    // 線形合同法。普通の掛け算は 2^53 を超えて下位のビットが落ちるので、32 ビットの整数の掛け算にする。
+    // 法が 2 の累乗の線形合同法は下位のビットの周期が短いので、上位のビットから目を決める
+    value = (Math.imul(value, 1103515245) + 12345) & 0x7fffffff;
+    return Math.floor((value / 0x80000000) * 6) + 1;
   });
 };
 
@@ -260,7 +261,20 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
   const csv = ["回,目", ...rolls.map((roll, index) => `${index + 1},${roll}`)].join("\n");
   return (
     // files に渡したファイルは、File などから attachment://<ファイル名> で参照する
-    <Message files={[{ name: "dice.csv", data: csv, description: `${round} 回目の結果` }]}>
+    <Message
+      files={[
+        { name: "dice.csv", data: csv, description: `${round} 回目の結果` },
+        // 中身が変わらないファイルは reuse で使い回す。同じ名前の添付が元のメッセージにあればアップロードしない。
+        // data を関数にすると、アップロードするときにだけ呼ばれる（中に書いた時刻が変わらなければ使い回せている）
+        {
+          name: "rules.txt",
+          data: () =>
+            `${props.count} 個のサイコロを振ります。\nアップロード: ${new Date().toISOString()}`,
+          description: "ルール",
+          reuse: true,
+        },
+      ]}
+    >
       <Container accentColor={0xf0b232}>
         <TextDisplay>
           <h2>
@@ -269,6 +283,7 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
         </TextDisplay>
         <TextDisplay>合計: {rolls.reduce((sum, roll) => sum + roll, 0)}</TextDisplay>
         <File url="attachment://dice.csv" />
+        <File url="attachment://rules.txt" />
         <ActionRow>
           <Button style="primary" onClick={() => setRound((count) => count + 1)}>
             振り直す

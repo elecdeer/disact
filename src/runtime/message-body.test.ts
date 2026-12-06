@@ -5,6 +5,7 @@ import {
   createAttachmentTracker,
   encodeBody,
   fileBlob,
+  messageAttachments,
   prepareUploads,
   responseFiles,
   splitFiles,
@@ -197,5 +198,56 @@ describe("fileBlob / prepareUploads", () => {
       texts: await Promise.all(uploads.map((upload) => upload.blob.text())),
       direct: await (await fileBlob(() => new Uint8Array([104, 105]))).text(),
     }).toStrictEqual({ names: ["lazy.txt", "plain.txt"], texts: ["lazy", "plain"], direct: "hi" });
+  });
+});
+
+describe("messageAttachments", () => {
+  test("attachments と、部品のメディアの attachment_id の両方から添付を集める", () => {
+    // 本物の Discord が返した Components V2 のメッセージの形（attachments は空で、id は部品の中にある）
+    const message = {
+      attachments: [{ id: "1", filename: "listed.png" }],
+      components: [
+        {
+          type: 17,
+          components: [
+            {
+              type: 13,
+              name: "dice.csv",
+              file: {
+                attachment_id: "2",
+                id: "999",
+                url: "https://cdn.discordapp.com/attachments/10/2/dice.csv?ex=1&hm=2",
+              },
+            },
+            {
+              type: 12,
+              items: [
+                {
+                  media: {
+                    attachment_id: "3",
+                    url: "https://cdn.discordapp.com/attachments/10/3/%E7%94%BB%E5%83%8F.png",
+                  },
+                },
+              ],
+            },
+            // 外部の URL のメディアは添付ではない
+            { type: 11, media: { url: "https://example.com/a.png" } },
+          ],
+        },
+      ],
+    };
+
+    expect(messageAttachments(message)).toStrictEqual([
+      { id: "1", filename: "listed.png" },
+      { id: "2", filename: "dice.csv" },
+      { id: "3", filename: "画像.png" },
+    ]);
+  });
+
+  test("メッセージでなければ undefined を返す", () => {
+    expect([messageAttachments(undefined), messageAttachments({ id: "1" })]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });

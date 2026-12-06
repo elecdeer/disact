@@ -179,6 +179,31 @@ describe("createInteractionWebhook", () => {
     });
   });
 
+  test("Components V2 のメッセージでは、返された部品の attachment_id から添付の id を覚える", async () => {
+    const { fetch, calls } = createFetch([
+      Response.json({
+        attachments: [],
+        components: [
+          {
+            type: 13,
+            name: "a.png",
+            file: {
+              url: "https://cdn.discordapp.com/attachments/1/111/a.png?ex=1",
+              attachment_id: "111",
+            },
+          },
+        ],
+      }),
+    ]);
+    const webhook = createInteractionWebhook("app", "token", { fetch });
+    const files = [{ name: "a.png", data: "png", reuse: true }];
+
+    await webhook.editOriginal({ files });
+    await webhook.editOriginal({ files });
+
+    expect(calls[1]?.body).toStrictEqual({ attachments: [{ id: "111", filename: "a.png" }] });
+  });
+
   test("tracker を渡すと、元のメッセージに付いている添付から使い回す", async () => {
     const { fetch, calls } = createFetch([new Response(null, { status: 204 })]);
     const tracker = createAttachmentTracker([{ id: "5", filename: "a.png" }]);

@@ -6,6 +6,7 @@ import {
   createAttachmentTracker,
   encodeBody,
   type ExistingAttachment,
+  messageAttachments,
   type InteractionResponse,
   type MessageData,
   prepareUploads,
@@ -119,25 +120,11 @@ const returnedAttachments = async (
 ): Promise<ExistingAttachment[] | undefined> => {
   const text = await response.text();
   if (text === "") return undefined;
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    return messageAttachments(JSON.parse(text));
   } catch {
     return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null || !("attachments" in parsed)) return undefined;
-  const { attachments } = parsed;
-  if (!Array.isArray(attachments)) return undefined;
-  return attachments.flatMap((attachment: unknown) =>
-    typeof attachment === "object" &&
-    attachment !== null &&
-    "id" in attachment &&
-    "filename" in attachment &&
-    typeof attachment.id === "string" &&
-    typeof attachment.filename === "string"
-      ? [{ id: attachment.id, filename: attachment.filename }]
-      : [],
-  );
 };
 
 /**

@@ -146,7 +146,7 @@ describe("DiceReport", () => {
    * 添付された CSV を読む。
    */
   const readCsv = async (files: readonly { name: string; data: unknown }[]) => {
-    const [file] = files;
+    const file = files.find((candidate) => candidate.name === "dice.csv");
     if (file === undefined || typeof file.data !== "string") throw new Error("CSV がありません");
     return { name: file.name, lines: file.data.split("\n") };
   };
@@ -172,5 +172,26 @@ describe("DiceReport", () => {
       changed: true,
       title: "## 🎲 サイコロを 5 回振りました（2 回目）",
     });
+  });
+
+  test("振り直しても、ルールのファイルはアップロードし直さずに使い回す", async () => {
+    const { screen, user } = await renderView(DiceReport, { count: 5 }, { dev: true });
+    const rules = () => screen.files().find((file) => file.name === "rules.txt");
+    const before = rules();
+
+    await user.click("振り直す");
+
+    expect({ exists: before !== undefined, same: rules() === before }).toStrictEqual({
+      exists: true,
+      same: true,
+    });
+  });
+
+  test("1〜6 のどの目も出る", async () => {
+    const { screen } = await renderView(DiceReport, { count: 60 });
+    const { lines } = await readCsv(screen.files());
+    const faces = new Set(lines.slice(1).map((line) => line.split(",")[1]));
+
+    expect([...faces].sort()).toStrictEqual(["1", "2", "3", "4", "5", "6"]);
   });
 });
