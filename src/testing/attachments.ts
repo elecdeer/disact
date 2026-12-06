@@ -65,25 +65,16 @@ export const attachmentInfoOf = (file: MessageFile) => {
 
 /**
  * 部品の中の attachment://<ファイル名> を、Discord が返す形（添付の URL と attachment_id）にする。
- * 参照したファイルの名前を used に入れる。
  */
-const resolveMedia = (
-  value: unknown,
-  files: ReadonlyMap<string, MessageFile>,
-  used: Set<string>,
-): unknown => {
-  if (Array.isArray(value)) return value.map((item) => resolveMedia(item, files, used));
+const resolveMedia = (value: unknown, files: ReadonlyMap<string, MessageFile>): unknown => {
+  if (Array.isArray(value)) return value.map((item) => resolveMedia(item, files));
   if (typeof value !== "object" || value === null) return value;
-  const entries = Object.entries(value).map(([key, item]) => [
-    key,
-    resolveMedia(item, files, used),
-  ]);
+  const entries = Object.entries(value).map(([key, item]) => [key, resolveMedia(item, files)]);
   const resolved: Record<string, unknown> = Object.fromEntries(entries);
   const url = resolved.url;
   if (typeof url !== "string" || !url.startsWith("attachment://")) return resolved;
   const file = files.get(url.slice("attachment://".length));
   if (file === undefined) return resolved;
-  used.add(file.name);
   const info = attachmentInfoOf(file);
   return { ...resolved, url: info.url, proxy_url: info.proxy_url, attachment_id: info.id };
 };
@@ -91,8 +82,8 @@ const resolveMedia = (
 /**
  * メッセージの添付ファイルを、Discord が返すメッセージの形にする。
  * Components V2 のメッセージでは、部品から参照している添付は attachments に入らず、
- * 部品のメディアの attachment_id にだけ入る（本物の Discord で確かめた）。
- * 参照していない添付は attachments に入れる（こちらは本物では確かめていない）。
+ * 部品のメディアの attachment_id にだけ入る。部品から参照していない添付は Discord が保存せず、
+ * attachments にも入らず表示もされないので、attachments は常に空にする（どちらも本物の Discord で確かめた）。
  */
 export const withDiscordAttachments = <
   T extends { readonly flags?: number; readonly components?: readonly unknown[] },
@@ -104,13 +95,8 @@ export const withDiscordAttachments = <
   if (((data.flags ?? 0) & FLAG_IS_COMPONENTS_V2) === 0) {
     return { ...data, attachments: list.map(attachmentInfoOf) };
   }
-  const used = new Set<string>();
   const byName = new Map(list.map((file) => [file.name, file]));
   // resolveMedia は部品の形を変えず、url を書き換えて項目を足すだけなので、元の型のまま扱う
-  const components = resolveMedia(data.components, byName, used) as T["components"];
-  return {
-    ...data,
-    components,
-    attachments: list.filter((file) => !used.has(file.name)).map(attachmentInfoOf),
-  };
+  const components = resolveMedia(data.components, byName) as T["components"];
+  return { ...data, components, attachments: [] };
 };

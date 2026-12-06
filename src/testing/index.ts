@@ -79,7 +79,7 @@ const createTestMessage = (
   embeds: [],
   pinned: false,
   type: 0,
-  // Discord と同じく、部品から参照している添付は部品の attachment_id に、それ以外は attachments に入れる
+  // Discord と同じく、Components V2 では部品から参照している添付を部品の attachment_id に入れる（attachments は空）
   ...withDiscordAttachments(
     { flags: message.flags, components: message.components },
     message.files,

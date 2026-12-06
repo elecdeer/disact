@@ -256,6 +256,32 @@ describe("シミュレータと disact の Bot", () => {
     }).toStrictEqual({ logo: true, score: true, names: ["logo.png", "score.txt"] });
   });
 
+  test("Components V2 のメッセージでは、部品から参照していない添付を保存しない", async () => {
+    const Loose = defineView("loose", () => (
+      <Message
+        files={[
+          { name: "shown.txt", data: "shown" },
+          { name: "loose.txt", data: "loose" },
+        ]}
+      >
+        <File url="attachment://shown.txt" />
+      </Message>
+    ));
+    const { simulator } = setup({ loose: Loose });
+
+    await simulator.handleAction({
+      kind: "command",
+      userId: TESTER,
+      channelId: CHANNEL,
+      name: "loose",
+    });
+    const [created] = simulator.getState().messages;
+
+    expect(created?.attachments.map((attachment) => attachment.filename)).toStrictEqual([
+      "shown.txt",
+    ]);
+  });
+
   test("ほかのユーザーが押すと、そのユーザーにだけ見えるエラーが届く", async () => {
     const { simulator } = setup({ counter: Counter });
     await simulator.handleAction({
