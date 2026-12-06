@@ -146,17 +146,18 @@ custom_id → instanceId / path / event を取り出す
   - Discord のドキュメントでは、HTTP レスポンスとして返す応答は JSON だけが示され、ファイルの添付は callback エンドポイントで行うとされている。callback で応答したときは HTTP に 202 を返すことも定められている
   - 先に defer して webhook の編集で添付する方法は採らない。「考え中…」の表示が挟まり、API の呼び出しも増えるため
   - 制約: アップロードも 3 秒の応答期限に含まれる。自動の defer は描画の遅さにしか効かないので、大きなファイルを添付するときは、先に `flush()` などで応答を済ませてから webhook で送るとよい
-- 更新（type 7 と `@original` の PATCH）で files を送ると、以前の添付を置き換える（Discord は `attachments` に無い添付を消す）。files を指定しない描画では `attachments` を送らないので、以前の添付は残る（Components V2 では、components から参照しない添付は表示されない）
+- 更新（type 7 と `@original` の PATCH）で files を送ると、以前の添付を置き換える（Discord は `attachments` に無い添付を消す）。files を指定しない描画では `attachments` を送らないので、以前の添付は残る
+  - Components V2 のメッセージでは、components から参照していない添付を Discord は保存しない。表示されず、返すメッセージの `attachments` にも部品にも出てこない（本物の Discord の type 4 の callback と `@original` の PATCH で確かめた）。そのため、参照していないファイルに `reuse` を付けても、使い回す添付が見つからず毎回アップロードされる
   - 描画のたびに files を作るので、既定ではボタンの操作や Suspense の差し替えのたびにアップロードし直す
 - `reuse: true` のファイルは、元のメッセージに同じ名前の添付があれば、アップロードせずに既存の id を `attachments` に入れて残す。無ければ普通にアップロードする（エラーにはしない）
   - 中身が変わったかはライブラリでは判断できない（Discord の添付にはハッシュが無く、ハッシュを state に保存すると custom_id を圧迫する）。そのため名前だけで決め、利用者が明示するオプトインにする。中身が変わりうるファイルには付けない
   - 既存の添付は、元のメッセージを送るたびに覚え直す（`AttachmentTracker`）
     - 添付は、メッセージの `attachments` と、部品のメディアの `attachment_id`（ファイル名は添付の URL の最後の部分）の両方から読む。Components V2 のメッセージでは、部品から参照している添付は `attachments` に入らず、`attachment_id` にだけ入る（本物の Discord で確かめた）
     - 部品の操作: interaction の `message` から始める
-    - webhook の `@original` の PATCH: Discord が返す編集後のメッセージの添付を覚える
+    - webhook の `@original` の PATCH: Discord が返す編集後のメッセージの添付を覚える。返るメッセージにも、部品のメディアの `attachment_id` が入る（本物の Discord で確かめた）
     - 最初の応答（type 7 や、HTTP で返した type 4）: Discord から添付の id が返らないので、使い回したものだけを覚え、新しくアップロードしたものは次の編集で送り直す（`GET @original` で取る方法は、呼び出しが増えるので採らない）
   - 分からないときは常にアップロードする。失敗しても無駄なアップロードが 1 回増えるだけで、表示は壊れない
-  - 使い回した添付も、components の `attachment://<ファイル名>` で参照し続けられる（本物の Discord の type 7 で確かめた。添付の id は変わらない）
+  - 使い回した添付も、components の `attachment://<ファイル名>` で参照し続けられる。添付の id は変わらない（本物の Discord の type 7 と `@original` の PATCH で確かめた。PATCH で覚え直した id を、同じ interaction の次の PATCH でも、次の操作の type 7 と PATCH でも使い回せた）
 
 ## modal
 

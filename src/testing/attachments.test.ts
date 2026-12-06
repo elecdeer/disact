@@ -5,7 +5,7 @@ describe("withDiscordAttachments", () => {
   const used = { name: "a.csv", data: "a" };
   const unused = { name: "b.txt", data: "b" };
 
-  test("Components V2 では、参照している添付を部品の attachment_id にし、attachments に入れない", () => {
+  test("Components V2 では、参照している添付を部品の attachment_id にし、参照していない添付はどこにも出さない", () => {
     const result = withDiscordAttachments(
       { flags: 1 << 15, components: [{ type: 13, file: { url: "attachment://a.csv" } }] },
       [used, unused],
@@ -25,7 +25,7 @@ describe("withDiscordAttachments", () => {
           },
         },
       ],
-      attachments: ["b.txt"],
+      attachments: [],
     });
   });
 
