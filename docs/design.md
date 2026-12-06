@@ -18,6 +18,17 @@
 - interaction の受け取り方と応答の返し方を分離する
   - HTTP Interactions: 応答を HTTP レスポンスとして返す
   - Gateway（Node の常駐 Bot など）: interaction オブジェクトを受け取り、応答は REST の callback エンドポイントに送る
+  - 振り分け（コマンド・コンポーネント・modal の submit・fallback、コマンドの defer と Suspense の差し替え）は `createInteractionRouter`（内部）にまとめ、HTTP と Gateway の handler はその前後（受け取りと応答の送り方）だけを持つ
+- Gateway 用の `createGatewayHandler(app, options)` は core（`disact`）に置く
+  - 使うのは `fetch` だけで、ランタイム固有の処理が無いため。discord.js は Bun や Deno でも動き、Gateway のクライアントは Node 以外でも動かせるので、`disact/node` に置くと不要な制約になる
+  - 名前は受け取り方で `createInteractionHandler`（HTTP）と区別する。`handle(interaction)` と `drain()` を持つオブジェクトを返す
+  - 渡すのは discord-api-types の形の生の JSON（`APIInteraction`）。discord.js の `Interaction` クラスや `toJSON()` は API の JSON と形が違うので、`raw` イベントの `INTERACTION_CREATE` パケットの `d` を使う（例は README）。discord.js は依存に加えない（例のためだけに重い依存を持たないため）
+  - 最初の応答を callback に送ってから、2 回目以降を webhook で送る。callback が Discord に届く前に webhook で編集や追加のメッセージを送ると、元のメッセージが無い（404）か、後から届いた最初の応答で上書きされる。そのため `DispatchOptions.acknowledged`（callback を送り終えたら解決する Promise）を渡し、webhook の fetch をそれまで待たせる
+    - 待たせるのは REST の fetch を包んで行う。responder や webhook の作り方は変えない
+    - callback の送信が失敗しても待たせ続けず、続きの webhook の操作を失敗させて onError に渡す
+  - `waitUntil` は handler の中の `createBackgroundTasks` で追跡し、`drain()` で待てるようにする。最初の応答を送る前の interaction も追跡するので、終了時に処理中のものを取りこぼさない
+  - 例外（処理、callback の送信、応答の後の処理）は `onError`（省略時は `console.error`）に渡し、`handle` は reject しない。イベントの listener から呼ぶため、reject すると未処理の rejection になる。結果は `"responded" | "unhandled" | "failed"` で返す
+  - PING は HTTP Interactions のエンドポイントの確認にだけ来るので、HTTP の handler だけが扱う
 - 常駐サーバーではメモリ上の store だけで完結できるようにする（外部ストレージを必須にしない）
 - `waitUntil` は注入する。常駐サーバーでは Promise を追跡し、終了時に待てるようにする
 

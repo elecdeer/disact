@@ -165,6 +165,13 @@ export {
 } from "./http/handler.ts";
 export { importPublicKey, verifySignature } from "./http/verify.ts";
 export {
+  createGatewayHandler,
+  type GatewayHandler,
+  type GatewayHandleResult,
+  type GatewayHandlerOptions,
+} from "./gateway/handler.ts";
+export type { InteractionRouterOptions } from "./runtime/router.ts";
+export {
   type CheckboxFieldProps,
   type CheckboxGroupFieldProps,
   type FieldBaseProps,
