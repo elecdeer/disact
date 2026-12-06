@@ -261,7 +261,20 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
   const csv = ["回,目", ...rolls.map((roll, index) => `${index + 1},${roll}`)].join("\n");
   return (
     // files に渡したファイルは、File などから attachment://<ファイル名> で参照する
-    <Message files={[{ name: "dice.csv", data: csv, description: `${round} 回目の結果` }]}>
+    <Message
+      files={[
+        { name: "dice.csv", data: csv, description: `${round} 回目の結果` },
+        // 中身が変わらないファイルは reuse で使い回す。同じ名前の添付が元のメッセージにあればアップロードしない。
+        // data を関数にすると、アップロードするときにだけ呼ばれる（中に書いた時刻が変わらなければ使い回せている）
+        {
+          name: "rules.txt",
+          data: () =>
+            `${props.count} 個のサイコロを振ります。\nアップロード: ${new Date().toISOString()}`,
+          description: "ルール",
+          reuse: true,
+        },
+      ]}
+    >
       <Container accentColor={0xf0b232}>
         <TextDisplay>
           <h2>
@@ -270,6 +283,7 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
         </TextDisplay>
         <TextDisplay>合計: {rolls.reduce((sum, roll) => sum + roll, 0)}</TextDisplay>
         <File url="attachment://dice.csv" />
+        <File url="attachment://rules.txt" />
         <ActionRow>
           <Button style="primary" onClick={() => setRound((count) => count + 1)}>
             振り直す

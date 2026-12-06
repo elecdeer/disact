@@ -146,7 +146,7 @@ describe("DiceReport", () => {
    * 添付された CSV を読む。
    */
   const readCsv = async (files: readonly { name: string; data: unknown }[]) => {
-    const [file] = files;
+    const file = files.find((candidate) => candidate.name === "dice.csv");
     if (file === undefined || typeof file.data !== "string") throw new Error("CSV がありません");
     return { name: file.name, lines: file.data.split("\n") };
   };
@@ -171,6 +171,19 @@ describe("DiceReport", () => {
       rows: 5,
       changed: true,
       title: "## 🎲 サイコロを 5 回振りました（2 回目）",
+    });
+  });
+
+  test("振り直しても、ルールのファイルはアップロードし直さずに使い回す", async () => {
+    const { screen, user } = await renderView(DiceReport, { count: 5 }, { dev: true });
+    const rules = () => screen.files().find((file) => file.name === "rules.txt");
+    const before = rules();
+
+    await user.click("振り直す");
+
+    expect({ exists: before !== undefined, same: rules() === before }).toStrictEqual({
+      exists: true,
+      same: true,
     });
   });
 
