@@ -1,14 +1,9 @@
 import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
 import { waitForAcknowledgement } from "./acknowledge.ts";
-import {
-  DEFAULT_DEFER_AFTER_MS,
-  type Disact,
-  type DispatchOptions,
-  SUSPENSE_MARGIN_MS,
-} from "./app.ts";
+import { type Disact, type DispatchOptions, disactSettings, SUSPENSE_MARGIN_MS } from "./app.ts";
 import type { InteractionResponse, MessageData } from "./message-body.ts";
 import { updateData } from "./responder.ts";
-import { createInteractionWebhook, type DiscordRestOptions } from "./rest.ts";
+import { createInteractionWebhook } from "./rest.ts";
 import type { ViewDefinition } from "./view.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
@@ -36,7 +31,10 @@ export type CommandDefinition =
       readonly ephemeral?: boolean;
     };
 
-/** interaction の振り分けの設定。HTTP Interactions と Gateway の handler で共通 */
+/**
+ * interaction の振り分けの設定。HTTP Interactions と Gateway の handler で共通。
+ * rest と deferAfterMs は createDisact に渡したものを使う
+ */
 export interface InteractionRouterOptions {
   /** コマンド名ごとの handler */
   readonly commands?: Readonly<Record<string, CommandDefinition>>;
@@ -44,9 +42,6 @@ export interface InteractionRouterOptions {
   readonly fallback?: (
     interaction: APIInteraction,
   ) => InteractionResponse | undefined | Promise<InteractionResponse | undefined>;
-  /** コマンドの処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒 */
-  readonly deferAfterMs?: number;
-  readonly rest?: DiscordRestOptions;
 }
 
 /**
@@ -65,6 +60,8 @@ export const createInteractionRouter = (
   app: Disact,
   options: InteractionRouterOptions,
 ): InteractionRouter => {
+  const { rest, deferAfterMs } = disactSettings(app);
+
   /**
    * スラッシュコマンドなどを処理する。遅ければ先に defer し、結果を webhook で送る。
    */
@@ -75,12 +72,11 @@ export const createInteractionRouter = (
   ): Promise<InteractionResponse> => {
     const handle = typeof definition === "function" ? definition : definition.handle;
     const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
-    const deferAfterMs = options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS;
     const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;
     const webhook = createInteractionWebhook(
       interaction.application_id,
       interaction.token,
-      waitForAcknowledgement(options.rest, acknowledged),
+      waitForAcknowledgement(rest, acknowledged),
     );
     // defer した後の返信（fallback）の編集と、Suspense の中身での編集が並行すると、
     // 後から送った中身の編集が先に反映され、fallback で上書きされうる。送った順に 1 つずつ送る

@@ -1,5 +1,5 @@
 import type { APIInteraction } from "discord-api-types/v10";
-import type { Disact } from "../runtime/app.ts";
+import { type Disact, disactSettings } from "../runtime/app.ts";
 import { createBackgroundTasks } from "../runtime/background.ts";
 import { sendInteractionCallback } from "../runtime/rest.ts";
 import { createInteractionRouter, type InteractionRouterOptions } from "../runtime/router.ts";
@@ -42,6 +42,7 @@ export const createGatewayHandler = (
   const onError = options.onError ?? ((error: unknown) => console.error(error));
   const tasks = createBackgroundTasks(onError);
   const route = createInteractionRouter(app, options);
+  const { rest } = disactSettings(app);
 
   /**
    * 最初の応答を作って callback エンドポイントに送る。
@@ -55,7 +56,7 @@ export const createGatewayHandler = (
         acknowledged: acknowledged.promise,
       });
       if (response === undefined) return "unhandled";
-      await sendInteractionCallback(interaction, response, options.rest);
+      await sendInteractionCallback(interaction, response, rest);
       return "responded";
     } catch (error) {
       onError(error);

@@ -139,7 +139,7 @@ const after = await screen.findByText("1");
 `renderView` で足りない場合のために、次の API も公開しています。
 
 - `createCommandInteraction`・`createComponentInteraction`・`createModalSubmitInteraction`: テスト用の interaction の JSON を組み立てる
-- `createMockRest`: Discord の REST API のモック。`createDisact` や handler の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
+- `createMockRest`: Discord の REST API のモック。`createDisact` の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
 - `createTestSession`: `renderView` より前からある、メッセージの JSON を直接扱うテスト用のセッション
 - `decodeCustomId`: `custom_id` の中身（view の名前・バージョン・props・state）を読む
 
