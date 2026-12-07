@@ -112,7 +112,6 @@ const setup = ({
     ...disact,
   });
   const gateway = createGatewayHandler(app, {
-    rest: { fetch },
     commands: { counter: (_, { reply }) => reply(Counter, { name: "world" }) },
     ...handler,
   });
@@ -188,8 +187,8 @@ describe("createGatewayHandler", () => {
   test("コマンドの処理が遅ければ defer を送り、その callback が届いてから元のメッセージを編集する", async () => {
     const commandGate = Promise.withResolvers<void>();
     const { gateway, received, holdCallback } = setup({
+      disact: { deferAfterMs: 10 },
       handler: {
-        deferAfterMs: 10,
         commands: {
           counter: async (_, { reply }) => {
             await commandGate.promise;
@@ -315,8 +314,8 @@ describe("createGatewayHandler", () => {
     clickGate = Promise.resolve();
     const commandGate = Promise.withResolvers<void>();
     const { gateway, received } = setup({
+      disact: { deferAfterMs: 10 },
       handler: {
-        deferAfterMs: 10,
         commands: {
           counter: async (_, { reply }) => {
             await commandGate.promise;

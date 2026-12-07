@@ -26,7 +26,7 @@
 
    起動すると、Bot に設定する環境変数（署名を検証する公開鍵と、Discord API の URL）が表示されます。
 
-2. 表示された値を Bot に設定して起動する。Bot の側では、`createInteractionHandler` の `publicKey` と、`createDisact` と handler の `rest.baseUrl` を差し替えます
+2. 表示された値を Bot に設定して起動する。Bot の側では、`createInteractionHandler` の `publicKey` と、`createDisact` の `rest.baseUrl` を差し替えます
 
    ```bash
    # サンプル Bot を Node.js で動かす場合
