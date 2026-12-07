@@ -175,6 +175,7 @@ export const commands: InteractionHandlerOptions["commands"] = {
 - コマンドのオプション（引数）は `options` の型ごとの関数（`string`・`integer`・`number`・`boolean`・`user`・`role`・`channel`・`mentionable`・`attachment`）で名前を指定して読みます。指定されなかったオプションは `undefined`、型が違うオプションは例外です。`user` などは、解決済みの情報（`user` なら `{ user, member }`）を返します
 - サブコマンドのあるコマンドでは、`options.subcommand()`（グループは `options.subcommandGroup()`）で実行されたサブコマンドの名前を読み、その中のオプションも同じ関数で読みます
 - handler は `reply` を使わずに、discord-api-types の形の応答（`APIInteractionResponse`）を返すこともできます
+- コマンドへの応答で modal を開くには `defineCommand` を使います（[modal](06-modal.md#コマンドから開く)）
 - handler の処理が遅い場合は自動で defer します。defer した返信を本人にだけ見せるには、`{ handle, ephemeral: true }` の形で書きます（[応答と時間制限](04-response.md#コマンドの-defer)）
 
 ボタンやセレクトメニューのうち、disact が作ったものでない custom_id の interaction や、`commands` に無いコマンド、オートコンプリートなどは `fallback` に渡します。`fallback` が `undefined` を返すと、HTTP の handler は 400 を返し、Gateway の handler は `"unhandled"` を返します。

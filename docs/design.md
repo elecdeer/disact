@@ -205,6 +205,12 @@ custom_id → instanceId / path / event を取り出す
 - `open()` は最初の応答より前に呼ぶ必要がある（`flush()` や自動 defer の後はエラー）
 - open と同時に変えた state は保存するが、modal で応答するのでメッセージの表示は submit まで変わらない
 - `reject(msg)` は理由を ephemeral で返し、state は変えない
+- スラッシュコマンドからは `defineCommand({ modal, handle, onSubmit })` で modal を開く。`handle` の `openModal(props)` が type 9 の応答を返す
+  - コマンドには復元できる state が無いので、submit を受ける処理はコマンドの定義に持たせ、modal の custom_id にはコマンド名と props を入れる（`d3c:<command>:<props>`。props は CBOR を base32768 にしたもの）。コマンド名には漢字なども使えるため、props とは ":" で区切る（コマンド名に ":" は使えない）
+  - 1 コマンドにつき modal は 1 つにする。values と props に型を付けやすく、useModal と同じ書き方になるため。複数の modal を開き分ける需要が出たら考える
+  - submit は `commands` から名前で定義を探す。modal を持たない定義に変わっていたら期限切れを返す
+  - onSubmit の返信もコマンドと同じく、遅ければ defer して webhook で編集する。defer の後に reject したら、理由のテキストで元のメッセージを編集する（本人だけに見せるかは定義の `ephemeral` で defer の時点に決まる）
+  - router はコマンドの modal の custom_id を、view の modal より先に調べる（`d3c:` も disact の custom_id の形なので、view の側では期限切れと判定されるため）
 
 ## テスト用ライブラリ（`disact/testing`）
 
@@ -239,7 +245,7 @@ custom_id → instanceId / path / event を取り出す
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み
 - スラッシュコマンドの定義と登録、i18n（オプションの読み取りだけは `CommandContext.options` で扱う）
-- modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
+- modal の reject の後に出す「再入力」ボタン
 
 ## コーディング規約
 

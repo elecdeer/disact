@@ -188,8 +188,8 @@ export interface ModalSubmitInteractionInit {
   /** UserSelect や FileUpload で選んだ値の解決済みの情報 */
   readonly resolved?: APIInteractionDataResolved;
   readonly user?: APIUser;
-  /** modal を開いたボタンを含むメッセージ */
-  readonly message: SerializedMessage;
+  /** modal を開いたボタンを含むメッセージ。コマンドから開いた modal なら省略する */
+  readonly message?: SerializedMessage;
   readonly invoker?: APIUser;
   readonly guildId?: string;
   readonly locale?: Locale;
@@ -267,7 +267,9 @@ export const createModalSubmitInteraction = (
     ...interactionCommon(init.locale, init.token),
     type: 5,
     data,
-    message: createTestMessage(init.message, init.invoker),
+    ...(init.message === undefined
+      ? {}
+      : { message: createTestMessage(init.message, init.invoker) }),
   } satisfies Partial<APIModalSubmitInteraction>;
   return init.guildId === undefined
     ? { ...common, user }
