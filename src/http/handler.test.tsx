@@ -289,12 +289,7 @@ describe("createInteractionHandler", () => {
     const signer = await createSigner();
     const rest = createMockRest();
     const callbacks: InteractionResponse[] = [];
-    rest.register("command-token", {
-      editOriginal: () => {},
-      followup: () => {},
-      getOriginal: () => ({}),
-      callback: (response) => callbacks.push(response),
-    });
+    rest.register("command-token", { callback: (response) => callbacks.push(response) });
     const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch }, dev: true });
     const handler = createInteractionHandler(app, {
       publicKey: signer.publicKeyHex,
@@ -324,11 +319,7 @@ describe("createInteractionHandler", () => {
     const signer = await createSigner();
     const rest = createMockRest();
     const edits: MessageData[] = [];
-    rest.register("command-token", {
-      editOriginal: (data) => edits.push(data),
-      followup: () => {},
-      getOriginal: () => ({}),
-    });
+    rest.register("command-token", { editOriginal: (data) => edits.push(data) });
     const gate = Promise.withResolvers<void>();
     const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch }, deferAfterMs: 10 });
     const handler = createInteractionHandler(app, {

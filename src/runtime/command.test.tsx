@@ -52,8 +52,6 @@ const setup = (commands: InteractionRouterOptions["commands"], deferAfterMs?: nu
     const created = `token-${count}`;
     rest.register(created, {
       editOriginal: (data) => edits.push(data),
-      followup: () => {},
-      getOriginal: () => ({}),
       callback: (response) => responses.push(response),
     });
     return created;

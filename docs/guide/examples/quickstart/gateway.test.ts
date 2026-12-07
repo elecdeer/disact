@@ -7,12 +7,8 @@ describe("createCounterGateway", () => {
   test("コマンドの応答を callback エンドポイントに送る", async () => {
     const rest = createMockRest();
     const responses: InteractionResponse[] = [];
-    rest.register("gateway-token", {
-      editOriginal: () => {},
-      followup: () => {},
-      getOriginal: () => ({}),
-      callback: (response) => responses.push(response),
-    });
+    // callback だけを見るので、webhook の処理は省略する
+    rest.register("gateway-token", { callback: (response) => responses.push(response) });
     const gateway = createCounterGateway({ fetch: rest.fetch });
 
     const result = await gateway.handle(

@@ -1,11 +1,4 @@
-import { createDisact, createGatewayHandler, type InteractionResponse } from "disact";
-import {
-  createCommandInteraction,
-  createMockRest,
-  createModalSubmitInteraction,
-  renderView,
-  TEST_USER,
-} from "disact/testing";
+import { renderCommand, renderView, TEST_USER } from "disact/testing";
 import { describe, expect, test } from "vite-plus/test";
 import { Feedback, FeedbackReceipt, feedbackCommand } from "./modal.tsx";
 
@@ -39,33 +32,17 @@ describe("Feedback", () => {
 
 describe("feedbackCommand", () => {
   test("コマンドで modal を開き、submit された値で返信する", async () => {
-    const rest = createMockRest();
-    const responses: InteractionResponse[] = [];
-    for (const token of ["command", "submit"]) {
-      rest.register(token, {
-        editOriginal: () => {},
-        followup: () => {},
-        getOriginal: () => ({}),
-        callback: (response) => responses.push(response),
-      });
-    }
-    const app = createDisact({ views: [FeedbackReceipt], rest: { fetch: rest.fetch } });
-    const gateway = createGatewayHandler(app, { commands: { feedback: feedbackCommand } });
+    const { screen, user } = await renderCommand("feedback", {
+      views: [FeedbackReceipt],
+      commands: { feedback: feedbackCommand },
+    });
 
-    await gateway.handle(createCommandInteraction({ name: "feedback", token: "command" }));
-    const opened = responses[0];
-    if (opened?.type !== 9) throw new Error("modal が開いていません");
-    await gateway.handle(
-      createModalSubmitInteraction({
-        modal: opened.data,
-        values: { rating: "good", anonymous: true },
-        token: "submit",
-      }),
-    );
+    const title = screen.modal?.title;
+    await user.submitModal({ rating: "good", anonymous: true });
 
-    expect({ title: opened.data.title, reply: JSON.stringify(responses[1]) }).toStrictEqual({
+    expect({ title, texts: screen.texts() }).toStrictEqual({
       title: "全般 の感想",
-      reply: expect.stringContaining("匿名: 全般 は good"),
+      texts: ["匿名: 全般 は good"],
     });
   });
 });
