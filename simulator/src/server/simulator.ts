@@ -28,6 +28,7 @@ const BOT_USER = {
   bot: true,
 };
 const FLAG_EPHEMERAL = 1 << 6;
+const FLAG_IS_COMPONENTS_V2 = 1 << 15;
 const MAX_LOGS = 200;
 
 const USERS: readonly SimUser[] = [
@@ -169,6 +170,20 @@ const referencedAttachmentIds = (value: unknown): string[] => {
   if (!isRecord(value)) return [];
   const own = typeof value.attachment_id === "string" ? [value.attachment_id] : [];
   return [...own, ...Object.values(value).flatMap(referencedAttachmentIds)];
+};
+
+/**
+ * 保存する添付ファイルを決める。本物の Discord と同じく、Components V2 のメッセージでは
+ * 部品から参照していない添付を保存しない（attachments にも入らず、表示もされない）。
+ */
+const storedAttachments = (
+  flags: number,
+  components: readonly unknown[],
+  attachments: readonly SimAttachment[],
+): readonly SimAttachment[] => {
+  if ((flags & FLAG_IS_COMPONENTS_V2) === 0) return attachments;
+  const referenced = new Set(referencedAttachmentIds(components));
+  return attachments.filter((attachment) => referenced.has(attachment.id));
 };
 
 /**
@@ -333,15 +348,11 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
 
   /**
    * Bot に返すメッセージの attachments。本物の Discord と同じく、Components V2 のメッセージでは
-   * 部品から参照している添付を attachments に入れない（部品の attachment_id にだけある）。
+   * 添付を attachments に入れない（部品から参照している添付は部品の attachment_id にだけあり、
+   * 参照していない添付は保存しない）。
    */
-  const apiAttachments = (message: SimMessage) => {
-    if ((message.flags & (1 << 15)) === 0) return message.attachments.map(apiAttachment);
-    const referenced = new Set(referencedAttachmentIds(message.components));
-    return message.attachments
-      .filter((attachment) => !referenced.has(attachment.id))
-      .map(apiAttachment);
-  };
+  const apiAttachments = (message: SimMessage) =>
+    (message.flags & FLAG_IS_COMPONENTS_V2) === 0 ? message.attachments.map(apiAttachment) : [];
 
   const apiAttachment = (attachment: SimAttachment) => ({
     id: attachment.id,
@@ -505,6 +516,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
   ): SimMessage => {
     const flags = typeof data.flags === "number" ? data.flags : 0;
     const attachments = resolveAttachments(data, files, []);
+    const components = Array.isArray(data.components)
+      ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
+      : [];
     const message: SimMessage = {
       id: newId(),
       channelId: context.channelId,
@@ -512,10 +526,8 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       status,
       flags,
       content: typeof data.content === "string" ? data.content : undefined,
-      components: Array.isArray(data.components)
-        ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
-        : [],
-      attachments,
+      components,
+      attachments: storedAttachments(flags, components, attachments),
       ephemeralTo: (flags & FLAG_EPHEMERAL) !== 0 ? context.userId : undefined,
       failures: {},
       editedAt: undefined,
@@ -539,21 +551,23 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
       if (message.id !== id) return message;
       found = true;
       const attachments = resolveAttachments(data, files, message.attachments);
+      // ephemeral などのフラグは編集で変えられないので、元のフラグを保つ
+      const flags =
+        typeof data.flags === "number"
+          ? (message.flags & FLAG_EPHEMERAL) | data.flags
+          : message.flags;
+      const components = Array.isArray(data.components)
+        ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
+        : message.components;
       return {
         ...message,
         status: "ok",
         // defer した応答（考え中…）を埋めるのは、Discord でも編集として表示しない
         editedAt: message.status === "thinking" ? message.editedAt : Date.now(),
-        // ephemeral などのフラグは編集で変えられないので、元のフラグを保つ
-        flags:
-          typeof data.flags === "number"
-            ? (message.flags & FLAG_EPHEMERAL) | data.flags
-            : message.flags,
+        flags,
         content: typeof data.content === "string" ? data.content : message.content,
-        components: Array.isArray(data.components)
-          ? data.components.map((component) => resolveAttachmentUrls(component, attachments))
-          : message.components,
-        attachments,
+        components,
+        attachments: storedAttachments(flags, components, attachments),
       };
     });
     return found;
