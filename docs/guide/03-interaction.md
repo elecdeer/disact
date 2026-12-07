@@ -56,16 +56,16 @@ view の `access` で、誰がメッセージを操作できるかを決めま�
 
 - `"invoker"`（既定）: メッセージを作ったスラッシュコマンドを実行した本人だけ。コマンドへの応答でないメッセージは誰でも操作できる
 - `"anyone"`: 誰でも
-- 関数: `ComponentEvent` を受け取り、`true` を返したユーザーだけ
+- 関数: `ComponentEvent` を受け取り、`true` を返したユーザーだけ。文字列を返すと、その文字列を拒否のメッセージにする
 
 ```tsx
-/** ADMIN_ROLE_ID のロールを持つメンバーだけが操作できる */
+/** ADMIN_ROLE_ID のロールを持つメンバーだけが操作できる。文字列を返すと、それを拒否のメッセージにする */
 const ADMIN_ROLE_ID = "200000000000000001";
 
 export const AdminPanel = defineView(
   {
     name: "admin-panel",
-    access: (e) => e.member?.roles.includes(ADMIN_ROLE_ID) === true,
+    access: (e) => e.member?.roles.includes(ADMIN_ROLE_ID) === true || "管理者だけが操作できます。",
   },
   () => {
     const [locked, setLocked] = useState(false);
@@ -81,7 +81,7 @@ export const AdminPanel = defineView(
 );
 ```
 
-許可されていないユーザーが操作すると、handler を実行せず、本人にだけ拒否のメッセージを返します。拒否のメッセージは `access` の値によらず同じ文言（「このメッセージを操作できるのは、コマンドを実行した人だけです。」）で、`createDisact` の `messages.forbidden` で変えられます。`messages` では、ほかに期限切れ（`expired`）・エラー（`error`）・競合（`conflict`）の文言も変えられます。
+許可されていないユーザーが操作すると、handler を実行せず、本人にだけ拒否のメッセージを返します。拒否のメッセージは、`"invoker"` なら「このメッセージを操作できるのは、コマンドを実行した人だけです。」（`createDisact` の `messages.forbidden` で変えられる）、関数が `false` を返したなら「このメッセージを操作する権限がありません。」（`messages.denied`）です。関数が文字列を返したときは、その文字列を使います。`messages` では、ほかに期限切れ（`expired`）・エラー（`error`）・競合（`conflict`）の文言も変えられます。
 
 ## セレクトメニュー
 
