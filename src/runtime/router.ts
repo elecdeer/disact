@@ -1,6 +1,7 @@
 import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
 import { waitForAcknowledgement } from "./acknowledge.ts";
 import { type Disact, type DispatchOptions, disactSettings, SUSPENSE_MARGIN_MS } from "./app.ts";
+import { type CommandOptions, createCommandOptions } from "./command-options.ts";
 import type { InteractionResponse, MessageData } from "./message-body.ts";
 import { updateData } from "./responder.ts";
 import { createInteractionWebhook } from "./rest.ts";
@@ -16,6 +17,8 @@ export interface CommandContext {
     props: P,
     options?: { readonly ephemeral?: boolean },
   ) => Promise<InteractionResponse>;
+  /** コマンドのオプション（引数）を読む */
+  readonly options: CommandOptions;
 }
 
 export type CommandHandler = (
@@ -87,6 +90,7 @@ export const createInteractionRouter = (
       return edited;
     };
     const context: CommandContext = {
+      options: createCommandOptions(interaction),
       reply: async (view, props, replyOptions = {}) => {
         const message = await app.renderMessage(view, props, {
           interaction,

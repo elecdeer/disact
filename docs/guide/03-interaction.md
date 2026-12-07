@@ -157,19 +157,12 @@ export const Assignee = defineView("assignee", () => {
 
 ## コマンド
 
-スラッシュコマンドは、`createInteractionHandler`（Gateway では `createGatewayHandler`）の `commands` にコマンド名ごとの handler を書きます。handler は interaction と、view で返信する `reply` を受け取り、最初の応答を返します。
+スラッシュコマンドは、`createInteractionHandler`（Gateway では `createGatewayHandler`）の `commands` にコマンド名ごとの handler を書きます。handler は interaction と、view で返信する `reply`・オプションを読む `options` などを受け取り、最初の応答を返します。
 
 ```ts
 export const commands: InteractionHandlerOptions["commands"] = {
-  counter: (interaction, { reply }) => {
-    // コマンドのオプション（引数）は interaction.data.options から読む
-    const option =
-      interaction.data.type === ApplicationCommandType.ChatInput
-        ? interaction.data.options?.find((o) => o.name === "initial")
-        : undefined;
-    const initial = option?.type === ApplicationCommandOptionType.Integer ? option.value : 0;
-    return reply(Counter, { initial });
-  },
+  // コマンドのオプション（引数）は options から型ごとの関数で読む。指定されなければ undefined
+  counter: (_, { reply, options }) => reply(Counter, { initial: options.integer("initial") ?? 0 }),
   // 処理が遅れて defer したときも本人にだけ見せるよう、ephemeral を定義にも書く
   secret: {
     handle: (_, { reply }) => reply(Counter, { initial: 0 }, { ephemeral: true }),
@@ -179,7 +172,8 @@ export const commands: InteractionHandlerOptions["commands"] = {
 ```
 
 - `reply(view, props, { ephemeral: true })` で、返信を本人にだけ見せます
-- コマンドのオプション（引数）は、第 1 引数の interaction の `data.options` から読んで view の props に渡します。disact はオプションを解釈しません
+- コマンドのオプション（引数）は `options` の型ごとの関数（`string`・`integer`・`number`・`boolean`・`user`・`role`・`channel`・`mentionable`・`attachment`）で名前を指定して読みます。指定されなかったオプションは `undefined`、型が違うオプションは例外です。`user` などは、解決済みの情報（`user` なら `{ user, member }`）を返します
+- サブコマンドのあるコマンドでは、`options.subcommand()`（グループは `options.subcommandGroup()`）で実行されたサブコマンドの名前を読み、その中のオプションも同じ関数で読みます
 - handler は `reply` を使わずに、discord-api-types の形の応答（`APIInteractionResponse`）を返すこともできます
 - handler の処理が遅い場合は自動で defer します。defer した返信を本人にだけ見せるには、`{ handle, ephemeral: true }` の形で書きます（[応答と時間制限](04-response.md#コマンドの-defer)）
 

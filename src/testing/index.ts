@@ -1,5 +1,7 @@
 import {
+  type APIApplicationCommandInteractionDataOption,
   type APIChatInputApplicationCommandInteraction,
+  type APIChatInputApplicationCommandInteractionDataResolved,
   type APIComponentInLabel,
   type APIInteractionDataResolved,
   type APIMessage,
@@ -146,6 +148,10 @@ export interface CommandInteractionInit {
   readonly locale?: Locale;
   /** interaction token。省略時は "test-token" */
   readonly token?: string;
+  /** コマンドのオプション（discord-api-types の形） */
+  readonly options?: readonly APIApplicationCommandInteractionDataOption[];
+  /** user などのオプションで指定したものの解決済みの情報 */
+  readonly resolved?: APIChatInputApplicationCommandInteractionDataResolved;
 }
 
 /**
@@ -158,7 +164,13 @@ export const createCommandInteraction = (
   const common = {
     ...interactionCommon(init.locale, init.token),
     type: 2,
-    data: { id: "700000000000000001", name: init.name, type: 1 },
+    data: {
+      id: "700000000000000001",
+      name: init.name,
+      type: 1,
+      ...(init.options === undefined ? {} : { options: [...init.options] }),
+      ...(init.resolved === undefined ? {} : { resolved: init.resolved }),
+    },
   } satisfies Partial<APIChatInputApplicationCommandInteraction>;
   return init.guildId === undefined
     ? { ...common, user }
