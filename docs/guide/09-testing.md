@@ -106,7 +106,7 @@ await user.click("再試行");
 await settle();
 ```
 
-時間のかかる処理を含む view は、上の `delayMs` のように時間を props で受け取り、テストでは短くすると速く終わります。`deferAfterMs` を小さくすると、自動の defer や `Suspense` の fallback もテストできます（最初の描画の締め切りは `deferAfterMs` によらず 1500 ミリ秒です）。
+時間のかかる処理を含む view は、上の `delayMs` のように時間を props で受け取り、テストでは短くすると速く終わります。`deferAfterMs` を小さくすると、自動の defer や `Suspense` の fallback もテストできます（最初の描画も、本物のコマンドの返信と同じく `deferAfterMs` から 500 ミリ秒を引いた時刻まで `Suspense` の中身を待ちます）。
 
 ```tsx
 const { screen, user } = await renderView(SlowCounter, { durationMs: 50 }, { deferAfterMs: 10 });
