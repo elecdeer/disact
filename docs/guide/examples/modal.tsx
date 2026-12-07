@@ -1,6 +1,7 @@
 import {
   ActionRow,
   Button,
+  defineCommand,
   defineModal,
   defineView,
   Modal,
@@ -53,4 +54,23 @@ export const Feedback = defineView("feedback-view", (props: { topic: string }) =
       </ActionRow>
     </>
   );
+});
+
+/** submit された感想を表示する */
+export const FeedbackReceipt = defineView("feedback-receipt", (props: { text: string }) => (
+  <TextDisplay>{props.text}</TextDisplay>
+));
+
+/** /feedback コマンドで modal を開き、submit されたら返信する */
+export const feedbackCommand = defineCommand({
+  modal: FeedbackModal,
+  // modal の props は custom_id に入るので、小さな値にする
+  handle: (_, { openModal, options }) => openModal({ topic: options.string("topic") ?? "全般" }),
+  onSubmit: (values, props, { reply, reject, user }) => {
+    if (values.rating === "bad" && values.comment === undefined) {
+      return reject("「いまひとつ」の場合はコメントを書いてください");
+    }
+    const name = values.anonymous ? "匿名" : user.username;
+    return reply(FeedbackReceipt, { text: `${name}: ${props.topic} は ${values.rating}` });
+  },
 });

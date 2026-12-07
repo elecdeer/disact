@@ -138,6 +138,45 @@ export const encodeCustomId = (data: CustomIdData): string | undefined => {
   return Array.from(id).length <= MAX_CUSTOM_ID_LENGTH ? id : undefined;
 };
 
+/** コマンドから開いた modal の custom_id の形 */
+const COMMAND_MODAL_PATTERN = new RegExp(`^${SCHEMA}c:([^:]{1,32}):(.*)$`, "su");
+
+/**
+ * コマンドから開いた modal の custom_id を組み立てる。100 文字を超える場合は undefined を返す。
+ *
+ * 形式は `d3c:<command>:<props>`。コマンド名には Discord の規則で ":" を使えないので区切りにできる。
+ * コマンド名に漢字などが入りうるため、base32768 の props とは ":" で区切る。
+ */
+export const encodeCommandModalCustomId = (
+  command: string,
+  props: JsonValue,
+): string | undefined => {
+  const id = `${SCHEMA}c${SEPARATOR}${command}${SEPARATOR}${encodeBase32768(encode(props))}`;
+  return Array.from(id).length <= MAX_CUSTOM_ID_LENGTH ? id : undefined;
+};
+
+/**
+ * コマンドから開いた modal の custom_id を読み取る。その形でなければ undefined を返す。
+ */
+export const decodeCommandModalCustomId = (
+  customId: string,
+): { readonly command: string; readonly props: JsonValue } | undefined => {
+  const match = COMMAND_MODAL_PATTERN.exec(customId);
+  const [, command, data] = match ?? [];
+  if (command === undefined || data === undefined) return undefined;
+  const bytes = decodeBase32768(data);
+  if (bytes === undefined) return undefined;
+  try {
+    const [value, remainder] = decodeFirst(bytes, { strict: true, allowUndefined: false });
+    // base32768 の最後の文字の詰め物で、末尾に 0 のバイトが 1 つ増えることがある
+    if (remainder.some((byte) => byte !== 0)) return undefined;
+    // CBOR に詰めたのは JSON の値（open に渡した props）
+    return { command, props: value as JsonValue };
+  } catch {
+    return undefined;
+  }
+};
+
 /** disact が作った custom_id の形（形式のバージョンは問わない。d2 までは `d2:<view>:` の形） */
 const DISACT_CUSTOM_ID_PATTERN = /^d\d+[a-z]?:[A-Za-z0-9_-]{1,32}:/;
 

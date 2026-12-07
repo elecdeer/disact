@@ -149,6 +149,8 @@ export interface Disact {
 export interface DisactSettings {
   readonly rest: DiscordRestOptions | undefined;
   readonly deferAfterMs: number;
+  readonly dev: boolean;
+  readonly messages: SystemMessages;
 }
 
 const settingsOf = new WeakMap<Disact, DisactSettings>();
@@ -157,7 +159,12 @@ const settingsOf = new WeakMap<Disact, DisactSettings>();
  * createDisact に渡した rest と deferAfterMs を取り出す。createDisact で作ったものでなければ既定値を返す。
  */
 export const disactSettings = (app: Disact): DisactSettings =>
-  settingsOf.get(app) ?? { rest: undefined, deferAfterMs: DEFAULT_DEFER_AFTER_MS };
+  settingsOf.get(app) ?? {
+    rest: undefined,
+    deferAfterMs: DEFAULT_DEFER_AFTER_MS,
+    dev: false,
+    messages: DEFAULT_MESSAGES,
+  };
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
 interface Persistence {
@@ -637,6 +644,8 @@ export const createDisact = (options: DisactOptions): Disact => {
   settingsOf.set(app, {
     rest: options.rest,
     deferAfterMs: options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
+    dev: options.dev === true,
+    messages,
   });
   return app;
 };
