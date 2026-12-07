@@ -171,6 +171,7 @@ export {
   type GatewayHandlerOptions,
 } from "./gateway/handler.ts";
 export type { InteractionRouterOptions } from "./runtime/router.ts";
+export type { CommandOptions } from "./runtime/command-options.ts";
 export {
   type CheckboxFieldProps,
   type CheckboxGroupFieldProps,

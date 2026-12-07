@@ -149,6 +149,13 @@ custom_id → instanceId / path / event を取り出す
   - DO との受け渡しは JSON 文字列にする（再帰型の JsonValue を RPC の型に通すと型推論が深くなりすぎるため）
   - `ttlMs` を指定すると、最後の保存から一定時間後に alarm で削除する
 
+## コマンド
+
+- コマンドのオプションは `CommandContext.options` の型ごとの関数（`options.integer("count")` など）で読む。指定されなければ undefined、型が違えば例外にする
+  - 平らなオブジェクトにすると値の型が unknown になり、利用者が毎回絞り込む必要があるため。コマンドの定義（登録）を disact は扱わないので、名前から型を推論することもしない
+  - user / role / channel / mentionable はセレクトメニューと同じ解決済みの形（`SelectedUser` など）で返す
+  - サブコマンドとグループは辿って平らにし、`subcommand()` / `subcommandGroup()` で名前を読む。中のオプションは同じ関数で読める
+
 ## 応答と時間制限
 
 - handler や描画が遅い場合は自動で defer（type 5 / 6）し、続きを `waitUntil` で処理して webhook の PATCH で更新する
@@ -231,7 +238,7 @@ custom_id → instanceId / path / event を取り出す
 - リクエスト単位の `cache()`
 - lookup 時に対象の handler への経路だけを描画する最適化
 - 計装（ログ・トレース）の仕組み
-- スラッシュコマンドの定義と登録、i18n
+- スラッシュコマンドの定義と登録、i18n（オプションの読み取りだけは `CommandContext.options` で扱う）
 - modal の reject の後に出す「再入力」ボタン、view の外（コマンド）から単独で modal を開く機能
 
 ## コーディング規約
