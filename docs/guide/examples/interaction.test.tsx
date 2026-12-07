@@ -47,7 +47,7 @@ describe("ColorPicker", () => {
     }).toStrictEqual({ text: "選択中: 緑", selected: ["green"] });
   });
 
-  test("value を渡さないセレクトメニューは、更新後に選択状態が外れる", async () => {
+  test("value を渡さないセレクトメニューは、更新後も直前の選択を保持する", async () => {
     const Uncontrolled = defineView("uncontrolled", () => (
       <ActionRow>
         <StringSelect placeholder="色を選ぶ" onSelect={() => {}}>
@@ -60,7 +60,12 @@ describe("ColorPicker", () => {
 
     await user.select("色を選ぶ", ["blue"]);
 
-    expect(screen.getSelect().options.some((option) => option.selected)).toBe(false);
+    expect(
+      screen
+        .getSelect()
+        .options.filter((option) => option.selected)
+        .map((option) => option.value),
+    ).toStrictEqual(["blue"]);
   });
 });
 
