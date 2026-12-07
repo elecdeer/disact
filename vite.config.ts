@@ -63,6 +63,14 @@ export default defineConfig({
       },
       {
         extends: true,
+        // ガイドのコード例。例が実際の API で動くことと、ガイドの本文が例と食い違っていないことを確かめる
+        test: {
+          name: "docs",
+          include: ["docs/guide/examples/**/*.test.{ts,tsx}"],
+        },
+      },
+      {
+        extends: true,
         test: {
           name: "simulator",
           include: ["simulator/{src,ui}/**/*.test.{ts,tsx}"],
