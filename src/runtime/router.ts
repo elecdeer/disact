@@ -1,7 +1,14 @@
-import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
+import type {
+  APIApplicationCommandInteraction,
+  APIInteraction,
+  APIModalSubmitInteraction,
+} from "discord-api-types/v10";
+import { parseModalValues, strictValues } from "../modal/values.ts";
 import { waitForAcknowledgement } from "./acknowledge.ts";
 import { type Disact, type DispatchOptions, disactSettings, SUSPENSE_MARGIN_MS } from "./app.ts";
+import { commandModalSubmit, isModalRejection, rejectModal } from "./command.ts";
 import { type CommandOptions, createCommandOptions } from "./command-options.ts";
+import { decodeCommandModalCustomId } from "./custom-id.ts";
 import type { InteractionResponse, MessageData } from "./message-body.ts";
 import { updateData } from "./responder.ts";
 import { createInteractionWebhook } from "./rest.ts";
@@ -9,14 +16,17 @@ import type { ViewDefinition } from "./view.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
 
+/** view を描画して、メッセージで返信する応答を作る */
+export type ReplyFunction = <P extends object>(
+  view: ViewDefinition<P>,
+  props: P,
+  options?: { readonly ephemeral?: boolean },
+) => Promise<InteractionResponse>;
+
 /** コマンドの handler に渡される補助関数 */
 export interface CommandContext {
   /** view を描画して、メッセージで返信する応答を作る */
-  readonly reply: <P extends object>(
-    view: ViewDefinition<P>,
-    props: P,
-    options?: { readonly ephemeral?: boolean },
-  ) => Promise<InteractionResponse>;
+  readonly reply: ReplyFunction;
   /** コマンドのオプション（引数）を読む */
   readonly options: CommandOptions;
 }
@@ -39,7 +49,7 @@ export type CommandDefinition =
  * rest と deferAfterMs は createDisact に渡したものを使う
  */
 export interface InteractionRouterOptions {
-  /** コマンド名ごとの handler */
+  /** コマンド名ごとの handler。modal を開くコマンドは defineCommand で定義する */
   readonly commands?: Readonly<Record<string, CommandDefinition>>;
   /** disact が処理しなかった interaction の応答を作る */
   readonly fallback?: (
@@ -57,24 +67,34 @@ export type InteractionRouter = (
 ) => Promise<InteractionResponse | undefined>;
 
 /**
+ * 操作したユーザーにだけ見えるテキストの応答を作る。
+ */
+const ephemeralResponse = (content: string): InteractionResponse => ({
+  type: 4,
+  data: { content, flags: FLAG_EPHEMERAL, allowed_mentions: { parse: [] } },
+});
+
+/**
  * コマンド・コンポーネント・modal の submit・fallback に振り分ける InteractionRouter を作る。
  */
 export const createInteractionRouter = (
   app: Disact,
   options: InteractionRouterOptions,
 ): InteractionRouter => {
-  const { rest, deferAfterMs } = disactSettings(app);
+  const { rest, deferAfterMs, dev, messages } = disactSettings(app);
 
   /**
-   * スラッシュコマンドなどを処理する。遅ければ先に defer し、結果を webhook で送る。
+   * コマンドや、コマンドから開いた modal の submit の handler を実行する。
+   * 遅ければ先に defer し、結果を webhook で送る。
    */
-  const handleCommand = async (
-    interaction: APIApplicationCommandInteraction,
-    definition: CommandDefinition,
+  const respond = async (
+    interaction: APIApplicationCommandInteraction | APIModalSubmitInteraction,
+    /** エラーメッセージに出す名前 */
+    label: string,
+    ephemeral: boolean,
+    handle: (reply: ReplyFunction) => InteractionResponse | Promise<InteractionResponse>,
     { waitUntil, acknowledged }: DispatchOptions,
   ): Promise<InteractionResponse> => {
-    const handle = typeof definition === "function" ? definition : definition.handle;
-    const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
     const deadline = Date.now() + deferAfterMs - SUSPENSE_MARGIN_MS;
     const webhook = createInteractionWebhook(
       interaction.application_id,
@@ -89,24 +109,27 @@ export const createInteractionRouter = (
       editing = edited.catch(() => {});
       return edited;
     };
-    const context: CommandContext = {
-      options: createCommandOptions(interaction),
-      reply: async (view, props, replyOptions = {}) => {
-        const message = await app.renderMessage(view, props, {
-          interaction,
-          // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
-          deadline,
-          onUpdate: (updated) => editOriginal(updateData(updated)),
-          fetchCurrent: () => webhook.getOriginal(),
-          waitUntil,
-        });
-        const flags =
-          replyOptions.ephemeral === true ? message.flags | FLAG_EPHEMERAL : message.flags;
-        return { type: 4, data: { ...message, flags } };
-      },
+    const reply: ReplyFunction = async (view, props, replyOptions = {}) => {
+      const message = await app.renderMessage(view, props, {
+        interaction,
+        // Suspense の中身が間に合わなければ fallback で返信し、中身ができたら元のメッセージを編集する
+        deadline,
+        onUpdate: (updated) => editOriginal(updateData(updated)),
+        fetchCurrent: () => webhook.getOriginal(),
+        waitUntil,
+      });
+      const flags =
+        replyOptions.ephemeral === true ? message.flags | FLAG_EPHEMERAL : message.flags;
+      return { type: 4, data: { ...message, flags } };
     };
 
-    const result = Promise.resolve().then(() => handle(interaction, context));
+    const result = Promise.resolve()
+      .then(() => handle(reply))
+      .catch((error: unknown) => {
+        // modal の reject は、理由を本人にだけ返す
+        if (isModalRejection(error)) return ephemeralResponse(error.message);
+        throw error;
+      });
     const deferred = Promise.withResolvers<"deferred">();
     const timer = setTimeout(() => deferred.resolve("deferred"), deferAfterMs);
     const first = await Promise.race([result, deferred.promise]).finally(() => clearTimeout(timer));
@@ -116,10 +139,15 @@ export const createInteractionRouter = (
       result.then(async (response) => {
         if (response.type !== 4 || response.data === undefined) {
           throw new Error(
-            `コマンド「${interaction.data.name}」が応答の期限を過ぎた後に、メッセージ以外の応答（type ${response.type}）を返しました`,
+            `${label}が応答の期限を過ぎた後に、メッセージ以外の応答（type ${response.type}）を返しました。modal は最初の応答でしか開けません`,
           );
         }
-        const { flags = 0, components = [], allowed_mentions, files } = response.data;
+        const { flags = 0, components = [], allowed_mentions, files, content } = response.data;
+        if (components.length === 0 && content !== undefined) {
+          // reject などのテキストだけの応答。defer の後なので、本人だけに見せるかは defer の時点で決まっている
+          await editOriginal({ content, allowed_mentions: { parse: [] } });
+          return;
+        }
         await editOriginal(
           updateData({
             flags,
@@ -131,6 +159,60 @@ export const createInteractionRouter = (
       }),
     );
     return { type: 5, data: { flags: ephemeral ? FLAG_EPHEMERAL : 0 } };
+  };
+
+  /**
+   * スラッシュコマンドなどを処理する。
+   */
+  const handleCommand = (
+    interaction: APIApplicationCommandInteraction,
+    definition: CommandDefinition,
+    dispatch: DispatchOptions,
+  ): Promise<InteractionResponse> => {
+    const handle = typeof definition === "function" ? definition : definition.handle;
+    const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
+    const commandOptions = createCommandOptions(interaction);
+    return respond(
+      interaction,
+      `コマンド「${interaction.data.name}」`,
+      ephemeral,
+      (reply) => handle(interaction, { reply, options: commandOptions }),
+      dispatch,
+    );
+  };
+
+  /**
+   * defineCommand で開いた modal の submit を処理する。コマンドから開いた modal でなければ undefined を返す。
+   */
+  const handleCommandModal = async (
+    interaction: APIModalSubmitInteraction,
+    dispatch: DispatchOptions,
+  ): Promise<InteractionResponse | undefined> => {
+    const decoded = decodeCommandModalCustomId(interaction.data.custom_id);
+    if (decoded === undefined) return undefined;
+    const definition = options.commands?.[decoded.command];
+    const submit = definition === undefined ? undefined : commandModalSubmit(definition);
+    // コマンドを消したか、modal を開かない定義に変えた後に、前に開いた modal が送られた
+    if (definition === undefined || submit === undefined)
+      return ephemeralResponse(messages.expired);
+
+    const user = interaction.member?.user ?? interaction.user;
+    if (user === undefined) throw new TypeError("interaction に操作したユーザーの情報がありません");
+    const values = parseModalValues(interaction.data);
+    const ephemeral = typeof definition === "function" ? false : definition.ephemeral === true;
+    return respond(
+      interaction,
+      `コマンド「${decoded.command}」の modal の submit`,
+      ephemeral,
+      (reply) =>
+        submit(dev ? strictValues(values) : values, decoded.props, {
+          reply,
+          reject: rejectModal,
+          user,
+          interaction,
+        }),
+      dispatch,
+    );
   };
 
   return async (interaction, context) => {
@@ -146,7 +228,10 @@ export const createInteractionRouter = (
         break;
       }
       case 5: {
-        const response = await app.dispatchModalSubmit(interaction, context);
+        // コマンドから開いた modal の custom_id も disact の形なので、view の modal より先に調べる
+        const response =
+          (await handleCommandModal(interaction, context)) ??
+          (await app.dispatchModalSubmit(interaction, context));
         if (response !== undefined) return response;
         break;
       }

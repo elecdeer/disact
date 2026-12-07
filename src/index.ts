@@ -173,6 +173,13 @@ export {
 export type { InteractionRouterOptions } from "./runtime/router.ts";
 export type { CommandOptions } from "./runtime/command-options.ts";
 export {
+  type CommandModalSubmitContext,
+  defineCommand,
+  type ModalCommandContext,
+  type ModalCommandDefinition,
+} from "./runtime/command.ts";
+export type { ReplyFunction } from "./runtime/router.ts";
+export {
   type CheckboxFieldProps,
   type CheckboxGroupFieldProps,
   type FieldBaseProps,
