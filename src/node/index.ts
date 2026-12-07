@@ -16,7 +16,7 @@ export interface NodeListenerOptions {
  * createServer(toNodeListener(handler, { waitUntil: tasks.waitUntil })).listen(3000);
  */
 export const toNodeListener =
-  (handler: InteractionHandler, options: NodeListenerOptions = {}) =>
+  <Env>(handler: InteractionHandler<Env>, options: NodeListenerOptions = {}) =>
   (incoming: IncomingMessage, outgoing: ServerResponse): void => {
     const handle = async (): Promise<void> => {
       const request = await toRequest(incoming);

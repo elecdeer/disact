@@ -50,10 +50,11 @@ disact の Bot は、次の 3 段階で作ります。
 
 view は冒頭の `Counter` です。`useState` の初期値は props だけから決まる値にしてください（理由は [hooks と state](docs/guide/02-state.md) で説明します）。
 
-Cloudflare Workers のエントリでは、次のように handler を作ります。
+Cloudflare Workers のエントリでは、`disact/cloudflare` の `createWorkerHandler` で handler を作って export します。
 
 ```ts
-import { createDisact, createInteractionHandler } from "disact";
+import { createDisact } from "disact";
+import { createWorkerHandler } from "disact/cloudflare";
 import { Counter } from "./counter.tsx";
 
 interface Env {
@@ -62,19 +63,14 @@ interface Env {
 
 const app = createDisact({ views: [Counter] });
 
-export default {
-  fetch: (request, env, ctx) => {
-    const handler = createInteractionHandler(app, {
-      publicKey: env.DISCORD_PUBLIC_KEY,
-      commands: { counter: (_, { reply }) => reply(Counter, { initial: 0 }) },
-    });
-    // 応答の後の処理（webhook での編集など）を ctx.waitUntil で続ける
-    return handler(request, { waitUntil: (promise) => ctx.waitUntil(promise) });
-  },
-} satisfies ExportedHandler<Env>;
+// 公開鍵は env から読む。応答の後の処理（webhook での編集など）は ctx.waitUntil で続ける
+export default createWorkerHandler<Env>(app, {
+  publicKey: (env) => env.DISCORD_PUBLIC_KEY,
+  commands: { counter: (_, { reply }) => reply(Counter, { initial: 0 }) },
+}) satisfies ExportedHandler<Env>;
 ```
 
-`publicKey` は Developer Portal に表示されるアプリケーションの公開鍵で、handler はこれでリクエストの署名を検証します。Developer Portal の「Interactions Endpoint URL」に Worker の URL を設定すると、`/counter` コマンドにカウンターのメッセージで返信します。
+`publicKey` は Developer Portal に表示されるアプリケーションの公開鍵で、handler はこれでリクエストの署名を検証します。Workers では secret などの env から読むので、env を受け取る関数で渡します。handler はモジュールの最上位で 1 回だけ作り、読み込んだ公開鍵も使い回します。Developer Portal の「Interactions Endpoint URL」に Worker の URL を設定すると、`/counter` コマンドにカウンターのメッセージで返信します。
 
 スラッシュコマンドの登録は disact の対象外です。Discord API の `PUT /applications/{id}/commands` で登録してください（[サンプル Bot の登録スクリプト](examples/bot/scripts/register-commands.ts)）。
 
@@ -82,7 +78,7 @@ export default {
 
 ### Cloudflare Workers
 
-上の例のとおり、`createInteractionHandler` が返す関数に `Request` と `ctx.waitUntil` を渡します。
+上の例のとおり、`createWorkerHandler` の戻り値をそのまま default export します。リクエストの `env` を `publicKey` の関数に、`ctx.waitUntil` を応答の後の処理に渡します。`createInteractionHandler` を直接使う場合は、`handler(request, { env, waitUntil })` のように渡してください。
 
 state を custom_id に収まらない量まで持つ view には、Durable Object に state を保存するストアを使います。`disact/cloudflare` の `DisactStateObject` と `createDurableObjectStateStore` の設定は、[hooks と state](docs/guide/02-state.md#durable-object-に保存する) で説明します。
 

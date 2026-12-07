@@ -113,11 +113,15 @@ KV やデータベースに保存したい場合は、このインターフェ�
 
 ## Durable Object に保存する
 
-Cloudflare Workers では、`disact/cloudflare` の `DisactStateObject` を Worker のエントリから export し、`createDurableObjectStateStore` に binding を渡します。サンプル Bot の Worker では次のように書いています。
+Cloudflare Workers では、`disact/cloudflare` の `DisactStateObject` を Worker のエントリから export し、`createDurableObjectStateStore` に binding を渡します。binding は env からしか取れないので、`createWorkerHandler` には app の代わりに env から app を作る関数を渡します。作った app は env ごとに覚えて使い回すので、リクエストごとには作り直しません。サンプル Bot の Worker では次のように書いています。
 
 ```ts
-import { createDurableObjectStateStore, type DisactStateObject } from "disact/cloudflare";
-import { createBot } from "./app.tsx";
+import {
+  createDurableObjectStateStore,
+  createWorkerHandler,
+  type DisactStateObject,
+} from "disact/cloudflare";
+import { commands, createBotApp } from "./app.tsx";
 
 export { DisactStateObject } from "disact/cloudflare";
 
@@ -128,19 +132,22 @@ interface Env {
   readonly STATE: DurableObjectNamespace<DisactStateObject>;
 }
 
-export default {
-  fetch: (request, env, ctx) => {
-    const bot = createBot({
-      publicKey: env.DISCORD_PUBLIC_KEY,
+// store は env の binding から作るので、app を作る関数を渡す（env ごとに 1 回だけ呼ばれる）
+export default createWorkerHandler<Env>(
+  (env) =>
+    createBotApp({
       store: createDurableObjectStateStore(env.STATE, { ttlMs: 24 * 60 * 60 * 1000 }),
       apiBaseUrl: env.DISCORD_API_BASE_URL,
-    });
-    return bot(request, { waitUntil: (promise) => ctx.waitUntil(promise) });
+    }),
+  {
+    publicKey: (env) => env.DISCORD_PUBLIC_KEY,
+    commands,
+    onError: (error) => console.error(error),
   },
-} satisfies ExportedHandler<Env>;
+) satisfies ExportedHandler<Env>;
 ```
 
-`createBot` は、`store` を `createDisact` に渡して handler を作る関数です（[サンプル Bot](../../examples/bot/src/app.tsx)）。
+`createBotApp` は、`store` を `createDisact` に渡して app を作る関数です（[サンプル Bot](../../examples/bot/src/app.tsx)）。
 
 wrangler の設定には、binding と SQLite の migration を書きます。
 

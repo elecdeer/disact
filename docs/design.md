@@ -32,6 +32,12 @@
   - `waitUntil` は handler の中の `createBackgroundTasks` で追跡し、`drain()` で待てるようにする。最初の応答を送る前の interaction も追跡するので、終了時に処理中のものを取りこぼさない
   - 例外（処理、callback の送信、応答の後の処理）は `onError`（省略時は `console.error`）に渡し、`handle` は reject しない。イベントの listener から呼ぶため、reject すると未処理の rejection になる。結果は `"responded" | "unhandled" | "failed"` で返す
   - PING は HTTP Interactions のエンドポイントの確認にだけ来るので、HTTP の handler だけが扱う
+- Workers では公開鍵などを env から受け取るので、handler をリクエストごとに作らずに済むようにする
+  - `createInteractionHandler` の `publicKey` には `(env) => string` も渡せ、`handler(request, { env })` の env を渡す。core は env の形を知らないので、型引数で受け取る
+  - 読み込んだ公開鍵（`CryptoKey`）は 16 進数の文字列ごとにモジュールで共有する。handler を作り直しても `importKey` は 1 回で済む
+  - `disact/cloudflare` の `createWorkerHandler(app, options)` は、`{ fetch(request, env, ctx) }` を返し、env と `ctx.waitUntil` を handler に渡す。そのまま default export できる
+  - Durable Object の store のように app の作成に env の binding が要る場合のために、app の代わりに `(env) => Disact` も受け取る。作った app と handler は env のオブジェクトごとに WeakMap で覚える（env はふつう isolate の中で同じオブジェクトだが、違っても作り直すだけで動きは変わらない）
+  - `import { env } from "cloudflare:workers"` でモジュールの最上位から env を読む方法もあるが、テストで env を差し替えにくいので例には使わない
 - 常駐サーバーではメモリ上の store だけで完結できるようにする（外部ストレージを必須にしない）
 - `waitUntil` は注入する。常駐サーバーでは Promise を追跡し、終了時に待てるようにする
 
