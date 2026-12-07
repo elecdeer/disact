@@ -1,6 +1,6 @@
 # テスト
 
-`disact/testing` の `renderView` で view を描画し、表示されている文字やボタンのラベルで部品を探して操作できます。Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられます。書き方は React Testing Library に似せています。
+`disact/testing` の `renderView` で view を描画し（コマンドから始めるときは `renderCommand`）、表示されている文字やボタンのラベルで部品を探して操作できます。Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられます。書き方は React Testing Library に似せています。
 
 テストランナーは問いません。以下の例は Vitest で書いています。
 
@@ -125,12 +125,43 @@ const after = await screen.findByText("1");
 const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: true });
 ```
 
+## `renderCommand`
+
+スラッシュコマンドの handler は、`renderCommand(name, options)` でテストします。`createInteractionHandler` と同じ振り分けでコマンドを実行し、その返信を `renderView` と同じ `screen`・`user`・`settle` で調べて操作できます。最初の応答は `response` で受け取れます。
+
+```ts
+test("initial オプションの値から数え、返信のボタンも操作できる", async () => {
+  const { screen, user } = await renderCommand("counter", {
+    views: [Counter],
+    commands,
+    options: [{ name: "initial", type: 4, value: 5 }],
+  });
+
+  await user.click("+1");
+
+  expect(screen.getByText(/^現在の値/)).toBe("現在の値: 6");
+});
+```
+
+`options` には、`createDisact` のオプションに加えて、次のものを渡します。
+
+| オプション | 内容                                                                          |
+| ---------- | ----------------------------------------------------------------------------- |
+| `views`    | 返信で描画する view（必須）                                                   |
+| `commands` | `createInteractionHandler` に渡すものと同じ、コマンド名ごとの handler（必須） |
+| `options`  | コマンドのオプション（discord-api-types の形）                                |
+| `resolved` | `user` などのオプションで指定したものの解決済みの情報                         |
+| `user`     | コマンドを実行して操作するユーザー。省略時は `TEST_USER`                      |
+| `guildId`  | 指定するとサーバー内の操作になり、`member` が入る                             |
+
+処理が遅れて defer した返信は、webhook での編集で画面に反映されるので、`findByText` などで待ちます。`defineCommand` のコマンドなら、開いた modal が `screen.modal` に入り、`user.submitModal` で送信できます。
+
 ## 低レベルの API
 
-`renderView` で足りない場合のために、次のものも公開しています。
+`renderView` と `renderCommand` で足りない場合のために、次のものも公開しています。
 
 - `createCommandInteraction`・`createComponentInteraction`・`createModalSubmitInteraction`: テスト用の interaction の JSON を組み立てる
-- `createMockRest`: Discord の REST API のモック。`createDisact` の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
+- `createMockRest`: Discord の REST API のモック。`createDisact` の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する。処理はどれも省略でき、省略したものは受け付けるだけにします。元のメッセージ（`GET @original`）は、`getOriginal` を省略するとモックが覚えている内容を返します
 - `createTestSession`: `renderView` より前からある、メッセージの JSON を直接扱うテスト用のセッション
 
 Gateway の handler は、`createMockRest` で callback エンドポイントを受けてテストできます。
@@ -139,12 +170,8 @@ Gateway の handler は、`createMockRest` で callback エンドポイントを
   test("コマンドの応答を callback エンドポイントに送る", async () => {
     const rest = createMockRest();
     const responses: InteractionResponse[] = [];
-    rest.register("gateway-token", {
-      editOriginal: () => {},
-      followup: () => {},
-      getOriginal: () => ({}),
-      callback: (response) => responses.push(response),
-    });
+    // callback だけを見るので、webhook の処理は省略する
+    rest.register("gateway-token", { callback: (response) => responses.push(response) });
     const gateway = createCounterGateway({ fetch: rest.fetch });
 
     const result = await gateway.handle(

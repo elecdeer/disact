@@ -2,7 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   ActionRow,
   Button,
+  type CommandContext,
   Container,
+  defineCommand,
   defineModal,
   defineView,
   File,
@@ -22,7 +24,7 @@ import {
 import type { DisactNode } from "../core/element.ts";
 import { fileBlob } from "../runtime/message-body.ts";
 import { TEST_USER } from "./index.ts";
-import { renderView } from "./render-view.ts";
+import { renderCommand, renderView } from "./render-view.ts";
 
 const OTHER_USER = { ...TEST_USER, id: "100000000000000002", username: "other" };
 
@@ -374,5 +376,94 @@ describe("renderView", () => {
       ["こんにちは、other"],
       ["こんにちは、だれか"],
     ]);
+  });
+});
+
+describe("renderCommand", () => {
+  const Greeting = defineView("greeting", (props: { name: string }) => {
+    const [count, setCount] = useState(0);
+    return (
+      <>
+        <TextDisplay>
+          {props.name}: {count}
+        </TextDisplay>
+        <ActionRow>
+          <Button onClick={() => setCount((c) => c + 1)}>+1</Button>
+        </ActionRow>
+      </>
+    );
+  });
+  const NameModal = defineModal<{ prefix: string }, { name: string }>(
+    "name",
+    (_, { TextInput }) => (
+      <Modal title="名前">
+        <TextInput name="name" label="名前" />
+      </Modal>
+    ),
+  );
+  const commands = {
+    greet: (_: unknown, { reply, options }: CommandContext) =>
+      reply(Greeting, { name: options.string("name") ?? "名無し" }),
+    slow: async (_: unknown, { reply }: CommandContext) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return reply(Greeting, { name: "遅い" });
+    },
+    ask: defineCommand({
+      modal: NameModal,
+      handle: (_, { openModal }) => openModal({ prefix: "さん" }),
+      onSubmit: (values, props, { reply }) =>
+        reply(Greeting, { name: `${values.name}${props.prefix}` }),
+    }),
+  };
+
+  test("コマンドの返信を画面として調べ、その部品を操作できる", async () => {
+    const { screen, user, response } = await renderCommand("greet", {
+      views: [Greeting],
+      commands,
+      options: [{ name: "name", type: 3, value: "太郎" }],
+    });
+
+    await user.click("+1");
+
+    expect({ type: response.type, texts: screen.texts() }).toStrictEqual({
+      type: 4,
+      texts: ["太郎: 1"],
+    });
+  });
+
+  test("defer した返信は、webhook での編集で画面に反映される", async () => {
+    const { screen, response } = await renderCommand("slow", {
+      views: [Greeting],
+      commands,
+      deferAfterMs: 10,
+    });
+
+    const before = screen.texts();
+    const text = await screen.findByText("遅い: 0");
+
+    expect({ type: response.type, before, text }).toStrictEqual({
+      type: 5,
+      before: [],
+      text: "遅い: 0",
+    });
+  });
+
+  test("defineCommand の modal を開いて送信し、返信を画面に表示する", async () => {
+    const { screen, user } = await renderCommand("ask", { views: [Greeting], commands });
+
+    const title = screen.modal?.title;
+    await user.submitModal({ name: "花子" });
+
+    expect({ title, texts: screen.texts(), modal: screen.modal }).toStrictEqual({
+      title: "名前",
+      texts: ["花子さん: 0"],
+      modal: undefined,
+    });
+  });
+
+  test("処理されないコマンドは例外にする", async () => {
+    await expect(renderCommand("unknown", { views: [Greeting], commands })).rejects.toThrowError(
+      "コマンド「unknown」は処理されませんでした",
+    );
   });
 });

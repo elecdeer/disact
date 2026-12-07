@@ -220,8 +220,11 @@ custom_id → instanceId / path / event を取り出す
   - `user`: `click` / `select` / `submitModal` / `closeModal`。応答が返った時点で戻り、その後の更新は `findBy...` か `settle()` で待つ
   - 見つからなければ、`debug()` の出力（メッセージの構造）を含めた例外にする
 - Discord REST のモック（`createMockRest`）を内蔵し、webhook での編集（Suspense・flush・defer の後の更新）や本人にだけ見えるメッセージも、実際と同じ流れで画面に反映する。シミュレータでも使い回す
+- `renderCommand(name, { views, commands, options })` でスラッシュコマンドから始めるテストを書ける。`createInteractionRouter` で handler と同じ振り分けを通すので、defer や `defineCommand` の modal も本物と同じ流れで画面に反映する
+  - `renderView` と画面の状態・操作（`screen` / `user`）を共有する。部品の操作や modal の submit も router を通す
+  - type 4 の応答は、部品を含めば新しいメッセージとして表示し（コマンドや submit への返信）、テキストだけなら本人にだけ見えるメッセージとして記録する
 - 低レベルの `createTestSession` と、interaction を組み立てる関数も引き続き提供する
-- `createMockRest` は添付ファイルのある multipart も受け、`payload_json` の `attachments` と `files[n]` を組にして `files` に戻して渡す。reuse で残す添付のために、テスト用のメッセージとモックで同じ添付の id をファイルごとに振る。Bot に渡すメッセージは本物の Discord と同じ形にする（Components V2 では、部品から参照している添付を `attachments` に入れず、部品の `attachment_id` に入れる）。`renderView` では `screen.files()` と `debug()` で添付を確かめられる。interaction の callback も受けられる（Gateway や添付のある最初の応答のテスト用）
+- `createMockRest` は添付ファイルのある multipart も受け、`payload_json` の `attachments` と `files[n]` を組にして `files` に戻して渡す。reuse で残す添付のために、テスト用のメッセージとモックで同じ添付の id をファイルごとに振る。Bot に渡すメッセージは本物の Discord と同じ形にする（Components V2 では、部品から参照している添付を `attachments` に入れず、部品の `attachment_id` に入れる）。`renderView` では `screen.files()` と `debug()` で添付を確かめられる。interaction の callback も受けられる（Gateway や添付のある最初の応答のテスト用）。token ごとの処理（`editOriginal` / `followup` / `getOriginal` / `callback`）はどれも省略でき、省略したものは受け付けるだけにする。元のメッセージ（callback のメッセージに `@original` の編集を重ねたもの）はモックが token ごとに覚え、`getOriginal` を省略したときに返す（callback だけを確かめるテストで空の関数を書かずに済むように）
 
 ## シミュレータ（`simulator/`）
 
