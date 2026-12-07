@@ -1,4 +1,5 @@
-import { createDisact, createInteractionHandler } from "disact";
+import { createDisact } from "disact";
+import { createWorkerHandler } from "disact/cloudflare";
 import { Counter } from "./counter.tsx";
 
 interface Env {
@@ -7,13 +8,8 @@ interface Env {
 
 const app = createDisact({ views: [Counter] });
 
-export default {
-  fetch: (request, env, ctx) => {
-    const handler = createInteractionHandler(app, {
-      publicKey: env.DISCORD_PUBLIC_KEY,
-      commands: { counter: (_, { reply }) => reply(Counter, { initial: 0 }) },
-    });
-    // 応答の後の処理（webhook での編集など）を ctx.waitUntil で続ける
-    return handler(request, { waitUntil: (promise) => ctx.waitUntil(promise) });
-  },
-} satisfies ExportedHandler<Env>;
+// 公開鍵は env から読む。応答の後の処理（webhook での編集など）は ctx.waitUntil で続ける
+export default createWorkerHandler<Env>(app, {
+  publicKey: (env) => env.DISCORD_PUBLIC_KEY,
+  commands: { counter: (_, { reply }) => reply(Counter, { initial: 0 }) },
+}) satisfies ExportedHandler<Env>;

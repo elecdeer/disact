@@ -1,5 +1,11 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from "cloudflare:workers";
+import {
+  createInteractionHandler,
+  type InteractionHandler,
+  type InteractionHandlerOptions,
+} from "../http/handler.ts";
+import type { Disact } from "../runtime/app.ts";
 import { parseSnapshot } from "../runtime/custom-id.ts";
 import type { StateStore } from "../runtime/store.ts";
 
@@ -74,3 +80,49 @@ export const createDurableObjectStateStore = (
   save: (instanceId, snapshot, expectedRevision) =>
     namespace.getByName(instanceId).save(JSON.stringify(snapshot), expectedRevision, options.ttlMs),
 });
+
+/** Workers のエントリで default export する handler（ExportedHandler の fetch だけを持つ） */
+export interface WorkerHandler<Env> {
+  readonly fetch: (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>;
+}
+
+/**
+ * Discord の HTTP Interactions を受け取る、Workers のエントリの handler を作る。
+ * 応答の後も続く処理は ctx.waitUntil に渡し、publicKey の関数には env を渡す。
+ *
+ * app に関数を渡すと、env から app を作る（Durable Object の store など、env の binding が要る場合）。
+ * 作った app と handler は env ごとに覚えて使い回すので、リクエストごとに作り直さない。
+ *
+ * @example
+ * export default createWorkerHandler<Env>(app, {
+ *   publicKey: (env) => env.DISCORD_PUBLIC_KEY,
+ *   commands: { counter: (_, { reply }) => reply(Counter, { initial: 0 }) },
+ * });
+ */
+export const createWorkerHandler = <Env extends object>(
+  app: Disact | ((env: Env) => Disact),
+  options: InteractionHandlerOptions<Env>,
+): WorkerHandler<Env> => {
+  // app を直接渡されたら、env によらず 1 つの handler を使う
+  const shared = typeof app === "function" ? undefined : createInteractionHandler(app, options);
+  // env のオブジェクトはふつう isolate の中で同じものが渡される。違うものが来ても、作り直すだけで動きは変わらない
+  const handlers = new WeakMap<Env, InteractionHandler<Env>>();
+
+  /**
+   * env に対応する handler を返す。無ければ作る。
+   */
+  const handlerFor = (env: Env): InteractionHandler<Env> => {
+    if (shared !== undefined) return shared;
+    const cached = handlers.get(env);
+    if (cached !== undefined) return cached;
+    // shared が undefined のとき、app は関数
+    const created = createInteractionHandler(typeof app === "function" ? app(env) : app, options);
+    handlers.set(env, created);
+    return created;
+  };
+
+  return {
+    fetch: (request, env, ctx) =>
+      handlerFor(env)(request, { env, waitUntil: (promise) => ctx.waitUntil(promise) }),
+  };
+};

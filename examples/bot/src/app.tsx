@@ -4,13 +4,13 @@ import {
   ConfirmButton,
   Container,
   createDisact,
-  createInteractionHandler,
+  type Disact,
   defineModal,
   defineView,
   type DisactNode,
   ErrorBoundary,
   File,
-  type InteractionHandler,
+  type InteractionHandlerOptions,
   Message,
   Modal,
   mdText,
@@ -295,30 +295,26 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
 });
 
 /**
- * Bot の interaction handler を作る。Workers と Node.js で共通。
+ * Bot の app を作る。Workers と Node.js で共通。
  */
-export const createBot = (options: {
-  readonly publicKey: string;
+export const createBotApp = (options: {
   readonly store: StateStore;
   /** Discord API の URL。シミュレータを使うときに差し替える */
   readonly apiBaseUrl?: string;
-}): InteractionHandler => {
-  const app = createDisact({
+}): Disact =>
+  createDisact({
     views: [Counter, PrefecturePicker, Profile, ServerStatus, DiceReport],
     store: options.store,
     // webhook での更新も、handler が送る callback も、この設定で Discord API を呼ぶ
     rest: options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl },
     onError: (error) => console.error(error),
   });
-  return createInteractionHandler(app, {
-    publicKey: options.publicKey,
-    onError: (error) => console.error(error),
-    commands: {
-      counter: (_, { reply }) => reply(Counter, { label: "カウンター" }),
-      prefecture: (_, { reply }) => reply(PrefecturePicker, {}),
-      profile: (_, { reply }) => reply(Profile, {}, { ephemeral: true }),
-      status: (_, { reply }) => reply(ServerStatus, { delayMs: 1000 }),
-      dice: (_, { reply }) => reply(DiceReport, { count: 20 }),
-    },
-  });
+
+/** Bot のスラッシュコマンド。Workers と Node.js で共通 */
+export const commands: InteractionHandlerOptions["commands"] = {
+  counter: (_, { reply }) => reply(Counter, { label: "カウンター" }),
+  prefecture: (_, { reply }) => reply(PrefecturePicker, {}),
+  profile: (_, { reply }) => reply(Profile, {}, { ephemeral: true }),
+  status: (_, { reply }) => reply(ServerStatus, { delayMs: 1000 }),
+  dice: (_, { reply }) => reply(DiceReport, { count: 20 }),
 };
