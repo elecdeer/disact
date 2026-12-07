@@ -473,6 +473,9 @@ export {
 } from "./queries.ts";
 export {
   type FindOptions,
+  renderCommand,
+  type RenderCommandOptions,
+  type RenderCommandResult,
   renderView,
   type RenderViewOptions,
   type RenderViewResult,
