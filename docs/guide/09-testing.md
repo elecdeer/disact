@@ -130,7 +130,7 @@ const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: tr
 `renderView` で足りない場合のために、次のものも公開しています。
 
 - `createCommandInteraction`・`createComponentInteraction`・`createModalSubmitInteraction`: テスト用の interaction の JSON を組み立てる
-- `createMockRest`: Discord の REST API のモック。`createDisact` やハンドラの `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
+- `createMockRest`: Discord の REST API のモック。`createDisact` の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
 - `createTestSession`: `renderView` より前からある、メッセージの JSON を直接扱うテスト用のセッション
 
 Gateway の handler は、`createMockRest` で callback エンドポイントを受けてテストできます。

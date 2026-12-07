@@ -42,7 +42,7 @@ export const SlowCounter = defineView("slow-counter", (props: { durationMs: numb
 
 defer した後の処理は、応答を返した後も続きます。そのため、Workers では `ctx.waitUntil`、Node.js では `createBackgroundTasks` の `waitUntil` を handler に渡してください（[README](../../README.md#実行環境ごとの始め方)）。渡さないと、Workers では応答を返した時点で処理が打ち切られることがあります。
 
-`deferAfterMs` は `createDisact` のオプション（ボタンや modal の操作）と、`createInteractionHandler`・`createGatewayHandler` のオプション（コマンド）で別々に指定します。
+`deferAfterMs` は `createDisact` のオプションで、ボタンや modal の操作にも、`createInteractionHandler`・`createGatewayHandler` で処理するコマンドにも使われます。
 
 ## `flush`
 

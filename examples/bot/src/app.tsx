@@ -303,16 +303,15 @@ export const createBot = (options: {
   /** Discord API の URL。シミュレータを使うときに差し替える */
   readonly apiBaseUrl?: string;
 }): InteractionHandler => {
-  const rest = options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl };
   const app = createDisact({
     views: [Counter, PrefecturePicker, Profile, ServerStatus, DiceReport],
     store: options.store,
-    rest,
+    // webhook での更新も、handler が送る callback も、この設定で Discord API を呼ぶ
+    rest: options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl },
     onError: (error) => console.error(error),
   });
   return createInteractionHandler(app, {
     publicKey: options.publicKey,
-    rest,
     onError: (error) => console.error(error),
     commands: {
       counter: (_, { reply }) => reply(Counter, { label: "カウンター" }),

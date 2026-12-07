@@ -19,6 +19,9 @@
   - HTTP Interactions: 応答を HTTP レスポンスとして返す
   - Gateway（Node の常駐 Bot など）: interaction オブジェクトを受け取り、応答は REST の callback エンドポイントに送る
   - 振り分け（コマンド・コンポーネント・modal の submit・fallback、コマンドの defer と Suspense の差し替え）は `createInteractionRouter`（内部）にまとめ、HTTP と Gateway の handler はその前後（受け取りと応答の送り方）だけを持つ
+- `rest`（Discord API の呼び出しの設定）と `deferAfterMs` は `createDisact` だけで指定し、`createInteractionHandler` / `createGatewayHandler` は app の設定を使う
+  - handler にも指定できると、片方だけに渡したときに webhook と callback の送り先や defer の時間が食い違うため。handler ごとに変えたい場面は思いつかないので、上書きもできないようにする
+  - app の公開する interface には載せず、`createDisact` の中で WeakMap に記録して handler が読む（利用者が触る必要の無い値のため）
 - Gateway 用の `createGatewayHandler(app, options)` は core（`disact`）に置く
   - 使うのは `fetch` だけで、ランタイム固有の処理が無いため。discord.js は Bun や Deno でも動き、Gateway のクライアントは Node 以外でも動かせるので、`disact/node` に置くと不要な制約になる
   - 名前は受け取り方で `createInteractionHandler`（HTTP）と区別する。`handle(interaction)` と `drain()` を持つオブジェクトを返す

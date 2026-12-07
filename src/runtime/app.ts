@@ -71,9 +71,15 @@ export interface DisactOptions {
   /** handler や描画で起きた例外を受け取る */
   readonly onError?: (error: unknown) => void;
   readonly messages?: Partial<SystemMessages>;
-  /** webhook でメッセージを更新するときの設定 */
+  /**
+   * Discord の REST API（webhook での更新や callback）を呼ぶときの設定。
+   * createInteractionHandler と createGatewayHandler もこの設定を使う
+   */
   readonly rest?: DiscordRestOptions;
-  /** 処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒 */
+  /**
+   * 処理がこの時間を超えたら、先に応答（defer）だけ返す。省略時は 2000 ミリ秒。
+   * 部品の操作・modal の submit・コマンドのすべてに使う
+   */
   readonly deferAfterMs?: number;
 }
 
@@ -138,6 +144,20 @@ export interface Disact {
     options?: DispatchOptions,
   ) => Promise<InteractionResponse | undefined>;
 }
+
+/** handler が app と共有する設定。指定を createDisact の 1 か所にまとめるため、handler はここから読む */
+export interface DisactSettings {
+  readonly rest: DiscordRestOptions | undefined;
+  readonly deferAfterMs: number;
+}
+
+const settingsOf = new WeakMap<Disact, DisactSettings>();
+
+/**
+ * createDisact に渡した rest と deferAfterMs を取り出す。createDisact で作ったものでなければ既定値を返す。
+ */
+export const disactSettings = (app: Disact): DisactSettings =>
+  settingsOf.get(app) ?? { rest: undefined, deferAfterMs: DEFAULT_DEFER_AFTER_MS };
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
 interface Persistence {
@@ -530,7 +550,7 @@ export const createDisact = (options: DisactOptions): Disact => {
     return responder.initial;
   };
 
-  return {
+  const app: Disact = {
     renderMessage: async (view, props, renderOptions = {}) => {
       const registered = views.get(view.name);
       if (registered !== view) {
@@ -614,6 +634,11 @@ export const createDisact = (options: DisactOptions): Disact => {
       );
     },
   };
+  settingsOf.set(app, {
+    rest: options.rest,
+    deferAfterMs: options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
+  });
+  return app;
 };
 
 /**

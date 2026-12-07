@@ -1,5 +1,5 @@
 import type { APIInteraction } from "discord-api-types/v10";
-import type { Disact } from "../runtime/app.ts";
+import { type Disact, disactSettings } from "../runtime/app.ts";
 import {
   type InteractionResponse,
   responseFiles,
@@ -36,6 +36,7 @@ export const createInteractionHandler = (
   const publicKey = importPublicKey(options.publicKey);
 
   const route = createInteractionRouter(app, options);
+  const { rest } = disactSettings(app);
 
   /**
    * interaction の種類に応じて応答を作る。処理しない interaction なら undefined を返す。
@@ -76,7 +77,7 @@ export const createInteractionHandler = (
       if (responseFiles(response).length > 0) {
         // HTTP レスポンスとして返せるのは JSON だけなので、添付ファイルのある応答は callback エンドポイントに
         // multipart/form-data で送り、元のリクエストには本文の無い 202 を返す（Discord のドキュメントに従う）
-        await sendInteractionCallback(interaction, response, options.rest);
+        await sendInteractionCallback(interaction, response, rest);
         return new Response(null, { status: 202 });
       }
       // files: [] などが JSON に残らないよう、添付ファイルを取り除いてから返す
