@@ -155,6 +155,50 @@ describe("createInteractionHandler", () => {
     expect(statuses).toStrictEqual([401, 401]);
   });
 
+  test("publicKey に関数を渡すと、リクエストごとに渡した env から公開鍵を読む", async () => {
+    const signer = await createSigner();
+    const other = await createSigner();
+    const app = createDisact({ views: [Hello] });
+    const handler = createInteractionHandler<{ readonly KEY: string }>(app, {
+      publicKey: (env) => env.KEY,
+    });
+
+    const statuses = [
+      (await handler(await signer.request({ type: 1 }), { env: { KEY: signer.publicKeyHex } }))
+        .status,
+      (await handler(await signer.request({ type: 1 }), { env: { KEY: other.publicKeyHex } }))
+        .status,
+    ];
+
+    expect(statuses).toStrictEqual([200, 401]);
+  });
+
+  test("publicKey に関数を渡したのに env が無ければ例外にする", async () => {
+    const signer = await createSigner();
+    const app = createDisact({ views: [Hello] });
+    const handler = createInteractionHandler<{ readonly KEY: string }>(app, {
+      publicKey: (env) => env.KEY,
+    });
+
+    await expect(handler(await signer.request({ type: 1 }))).rejects.toThrowError(
+      "publicKey に関数を渡した場合は、handler の第 2 引数に env を渡してください",
+    );
+  });
+
+  test("同じ公開鍵は、handler を作り直しても読み込みを 1 回で済ませる", async () => {
+    const signer = await createSigner();
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    const app = createDisact({ views: [Hello] });
+
+    for (let i = 0; i < 3; i++) {
+      const handler = createInteractionHandler(app, { publicKey: signer.publicKeyHex });
+      await handler(await signer.request({ type: 1 }));
+    }
+
+    expect(importKey).toHaveBeenCalledTimes(1);
+    importKey.mockRestore();
+  });
+
   test("コマンドで view を返信し、そのボタンの操作を処理する", async () => {
     const signer = await createSigner();
     const { handler } = setup(signer);

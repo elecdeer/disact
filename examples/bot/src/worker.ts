@@ -1,5 +1,9 @@
-import { createDurableObjectStateStore, type DisactStateObject } from "disact/cloudflare";
-import { createBot } from "./app.tsx";
+import {
+  createDurableObjectStateStore,
+  createWorkerHandler,
+  type DisactStateObject,
+} from "disact/cloudflare";
+import { commands, createBotApp } from "./app.tsx";
 
 export { DisactStateObject } from "disact/cloudflare";
 
@@ -10,13 +14,16 @@ interface Env {
   readonly STATE: DurableObjectNamespace<DisactStateObject>;
 }
 
-export default {
-  fetch: (request, env, ctx) => {
-    const bot = createBot({
-      publicKey: env.DISCORD_PUBLIC_KEY,
+// store は env の binding から作るので、app を作る関数を渡す（env ごとに 1 回だけ呼ばれる）
+export default createWorkerHandler<Env>(
+  (env) =>
+    createBotApp({
       store: createDurableObjectStateStore(env.STATE, { ttlMs: 24 * 60 * 60 * 1000 }),
       apiBaseUrl: env.DISCORD_API_BASE_URL,
-    });
-    return bot(request, { waitUntil: (promise) => ctx.waitUntil(promise) });
+    }),
+  {
+    publicKey: (env) => env.DISCORD_PUBLIC_KEY,
+    commands,
+    onError: (error) => console.error(error),
   },
-} satisfies ExportedHandler<Env>;
+) satisfies ExportedHandler<Env>;

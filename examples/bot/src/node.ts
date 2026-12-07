@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
-import { createBackgroundTasks, createMemoryStateStore } from "disact";
+import { createBackgroundTasks, createInteractionHandler, createMemoryStateStore } from "disact";
 import { toNodeListener } from "disact/node";
-import { createBot } from "./app.tsx";
+import { commands, createBotApp } from "./app.tsx";
 
 const publicKey = process.env.DISCORD_PUBLIC_KEY;
 if (publicKey === undefined) {
@@ -10,11 +10,15 @@ if (publicKey === undefined) {
 const port = Number(process.env.PORT ?? 3000);
 
 const tasks = createBackgroundTasks();
-const bot = createBot({
-  publicKey,
+const app = createBotApp({
   store: createMemoryStateStore(),
   // シミュレータを使うときは、その Discord API の URL を設定する
   apiBaseUrl: process.env.DISCORD_API_BASE_URL,
+});
+const bot = createInteractionHandler(app, {
+  publicKey,
+  commands,
+  onError: (error) => console.error(error),
 });
 const server = createServer(toNodeListener(bot, { waitUntil: tasks.waitUntil }));
 
