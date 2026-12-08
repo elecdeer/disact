@@ -1,8 +1,8 @@
 # シミュレータ
 
-シミュレータは、Discord API のモックとして動き、disact で作った Bot をブラウザから操作できる開発用のツールです。Bot は本番と同じコードのまま、公開鍵と Discord API の URL だけを差し替えて動かします。本物の Discord のアプリケーションやトンネルを用意せずに、Workers や Durable Object を含めて本番と同じ経路で確かめられます。
+シミュレータは、disact で作った Bot をブラウザから操作できる開発用のツールです。シミュレータが Discord API のモックとして動くので、Bot は本番と同じコードのまま、公開鍵と Discord API の URL だけを差し替えて動かせます。本物の Discord のアプリケーションやトンネルを用意しなくても、Workers や Durable Object を含めて、本番と同じ処理の流れで Bot を確かめられます。
 
-[テスト](09-testing.md)の `renderView` が view 単位で振る舞いを確かめるのに対して、シミュレータは HTTP の handler を含めた Bot 全体を、見た目を確かめながら手で操作するためのものです。
+[テスト](09-testing.md)の `renderView` との違いは、確かめる範囲と方法です。`renderView` は view 単位の振る舞いをコードで確かめます。シミュレータは HTTP の handler を含めた Bot 全体を、見た目を確かめながら手で操作します。
 
 ## できること
 
@@ -26,7 +26,7 @@
 
    起動すると、Bot に設定する環境変数（署名を検証する公開鍵と、Discord API の URL）が表示されます。
 
-2. 表示された値を Bot に設定して起動する。Bot の側では、`createInteractionHandler` の `publicKey` と、`createDisact` と handler の `rest.baseUrl` を差し替えます
+2. 表示された値を Bot に設定して起動する。Bot の側で差し替えるのは、`createInteractionHandler` の `publicKey` と、`createDisact` と handler の両方の `rest.baseUrl` です
 
    ```bash
    # サンプル Bot を Node.js で動かす場合

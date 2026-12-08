@@ -1,10 +1,10 @@
 # hooks と state
 
-disact はコンポーネントのツリーをメモリに残しません。interaction が届くたびに、保存しておいた props と state から view を描画し直し、押された部品の handler を実行して、変わった state でもう一度描画します。そのため state は interaction をまたいで保存され、保存先の選び方と、初期値の書き方に制約があります。
+disact はコンポーネントのツリーをメモリに残しません。interaction が届くたびに、保存しておいた props と state から view を描画し直し、押された部品の handler を実行して、変わった state でもう一度描画します。state はメモリではなく custom_id やストアに保存するので、React と違い、view ごとに保存先を選ぶ必要があり、`useState` の初期値の書き方にも制約があります。
 
 ## view
 
-`defineView` で定義したものが、state を保存する単位（view）です。第 1 引数は custom_id に入れる名前（英数字・`_`・`-` の 1〜32 文字）か、オプションのオブジェクトです。
+view は、props と state を保存する単位で、`defineView` で定義します。`defineView` の第 1 引数は、custom_id に入れる名前（英数字・`_`・`-` の 1〜32 文字）か、オプションのオブジェクトです。
 
 | オプション | 内容                                                                                             |
 | ---------- | ------------------------------------------------------------------------------------------------ |
@@ -15,7 +15,7 @@ disact はコンポーネントのツリーをメモリに残しません。inte
 
 view の props と state は、JSON として保存できる値（文字列・数値・真偽値・null・配列・オブジェクト）に限ります。関数や `Date` を渡すと型エラーになります。
 
-ツリーの構造や state の形を変えたら `version` を上げてください。state はツリー上の位置と hook の順番で保存するので、構造が変わった後に古いメッセージを操作すると、別の state を読んでしまうおそれがあります。`version` が違うメッセージを操作すると、disact は handler を実行せず「期限切れ」を本人にだけ返します。
+ツリーの構造や state の形を変えたら、`version` を上げます。state はツリー上の位置と hook の順番に結びつけて保存するので、構造が変わった後に古いメッセージを操作すると、別の state を読んでしまうおそれがあるためです。`version` が違うメッセージを操作すると、disact は handler を実行せず、「期限切れ」を本人にだけ返します。
 
 ## `useState`
 
@@ -36,15 +36,15 @@ export const Stepper = defineView("stepper", (props: { step: number }) => {
 });
 ```
 
-handler の中の `setState` はまとめて適用し、handler が終わってから（async の handler なら Promise が解決してから）描画し直します。`useMemo` は計算結果を同じ描画の中で使い回すだけで、保存はしません。
+handler の中で呼んだ `setState` はまとめて適用し、handler が終わってから（async の handler なら Promise が解決してから）描画し直します。`useMemo` は計算結果を同じ描画の中で使い回すだけで、interaction をまたいで保存はしません。
 
-hook は React と同じく、コンポーネントの中で、条件分岐やループの外で呼びます。呼び出しの順番が前回の描画と変わるとエラーになります。async コンポーネントでは、hook を最初の `await` より前に呼んでください。
+hook は React と同じく、コンポーネントの中の、条件分岐やループの外で呼びます。呼び出しの順番が前回の描画と変わるとエラーになります。async コンポーネントでは、hook を最初の `await` より前に呼びます。
 
 ## 初期値の制約
 
-`useState` の初期値は、props だけから決まる値にしてください。時刻・乱数・`useInteraction()` の情報（操作したユーザーなど）に依存させてはいけません。
+`useState` の初期値は、props だけから決まる値にします。時刻・乱数・`useInteraction()` の情報（操作したユーザーなど）には依存させられません。
 
-disact は custom_id に収まる量を増やすため、初期値と同じ値の state を保存しません。復元するときに保存されていない state があれば、初期値を計算し直してその値を使います。初期値が描画のたびに変わると、保存しなかった state が別の値に変わってしまいます。たとえば初期値を操作したユーザーの名前にすると、別のユーザーがボタンを押したときに、そのユーザーの名前に変わります。
+この制約は、初期値と同じ値の state を保存しない仕組みから来ています。disact は custom_id に収まる量を増やすため、初期値と同じ値の state を保存せず、復元するときに保存されていない state があれば、初期値を計算し直してその値を使います。そのため、初期値が描画のたびに変わると、保存しなかった state も別の値に変わってしまいます。たとえば初期値を操作したユーザーの名前にすると、別のユーザーがボタンを押したときに、state がそのユーザーの名前に変わります。
 
 interaction の情報に依存する値は、state を `null` にしておき、描画するときに補います。
 
@@ -65,16 +65,16 @@ export const Greeting = defineView("greeting", () => {
 });
 ```
 
-`createDisact({ dev: true })` にすると、初期化関数（`useState(() => ...)`）を 2 回呼び、結果が違えば警告します。`useInteraction()` への依存は検出できません。
+`createDisact({ dev: true })` にすると、初期化関数（`useState(() => ...)`）を 2 回呼び、結果が違えば警告します。時刻や乱数への依存はこれで見つけられますが、`useInteraction()` への依存は同じ描画の中では値が変わらないので検出できません。
 
 ## `storage: "inline"` と `"store"`
 
-props と state の保存先は view ごとに `storage` で選びます。
+props と state の保存先は、view ごとに `storage` で選びます。
 
 - `"inline"`（既定）: custom_id に埋め込みます。外部のストレージは要りません。メッセージ自体が state を持つので、`version` を変えない限り、古いメッセージもいつまでも操作できます
-- `"store"`: `createDisact` の `store` に保存し、custom_id には参照だけを入れます。state の量の制限はストアしだいです
+- `"store"`: `createDisact` の `store` に保存し、custom_id には参照だけを入れます。保存できる state の量はストアしだいです
 
-custom_id は 100 文字までです。disact は props と state を CBOR にし、1 文字に 15 ビットを詰める形式で custom_id に入れるので、数値や短い文字列の state なら十分に収まります。収まらなければ、描画したときにエラーになります（暗黙のうちに store へ移すことはしません）。長い文字列や、増え続ける配列を state に持つ view は `"store"` にしてください。
+`"inline"` で保存できる量は、custom_id の長さ（100 文字まで）で決まります。disact は props と state を CBOR にし、1 文字に 15 ビットを詰める形式で custom_id に入れるので、数値や短い文字列の state なら収まります。収まらなければ、描画したときにエラーになります（暗黙のうちに store へ移すことはしません）。長い文字列や、増え続ける配列を state に持つ view は `"store"` にします。
 
 ```tsx
 /** 大きな state は store に保存する */
@@ -93,13 +93,13 @@ export const Notepad = defineView({ name: "notepad", storage: "store" }, () => {
 });
 ```
 
-`"store"` の view を登録するときに `createDisact` の `store` が無ければ、`createDisact` がエラーを投げます。
+`"store"` の view を登録したのに `createDisact` の `store` を渡していなければ、`createDisact` がエラーを投げます。
 
-同じメッセージへの操作が同時に届いた場合、`"store"` の view では、ストアの compare-and-set で片方の保存だけを成功させ、もう片方には「ほかの操作と重なったため、反映できませんでした」と返します。`"inline"` の view では操作ごとに独立して state を作るので、後から応答した方の表示が残ります。
+同じメッセージへの操作が同時に届いたときの結果も、保存先によって違います。`"store"` の view では、ストアの compare-and-set で片方の保存だけを成功させ、もう片方には「ほかの操作と重なったため、反映できませんでした」と返します。`"inline"` の view では、それぞれの操作がメッセージの custom_id から独立に state を作るので、後から応答した方の表示が残り、先に応答した方の変更は失われます。
 
 ## `StateStore`
 
-ストアは次の 2 つのメソッドを持つオブジェクトです。
+`StateStore` は、次の 2 つのメソッドを持つオブジェクトです。
 
 - `load(instanceId)`: 保存した state と revision を返す
 - `save(instanceId, snapshot, expectedRevision)`: 保存されている revision が `expectedRevision`（未保存なら `null`）と一致するときだけ保存し、保存できたら `true` を返す
@@ -109,7 +109,7 @@ disact には 2 つのストアがあります。
 - `createMemoryStateStore()`: メモリ上に保存します。Node.js の常駐サーバーやテスト向けで、プロセスが終わると消えます
 - `createDurableObjectStateStore()`（`disact/cloudflare`）: メッセージごとに 1 つの Durable Object に保存します
 
-KV やデータベースに保存したい場合は、このインターフェースを実装します。revision の比較と保存は不可分に行ってください。
+KV やデータベースに保存したい場合は、このインターフェースを実装します。`save` では、revision の比較と保存を不可分に行う必要があります。比較と保存のあいだに別の保存が割り込めると、同時に届いた 2 つの操作がどちらも保存に成功し、片方の変更が失われるためです。
 
 ## Durable Object に保存する
 
@@ -153,7 +153,7 @@ wrangler の設定には、binding と SQLite の migration を書きます。
 }
 ```
 
-`ttlMs` を指定すると、最後に保存してから指定した時間が経った state を alarm で削除します。削除した後にそのメッセージを操作すると「期限切れ」になります。省略すると削除しません。
+`ttlMs` を指定すると、最後に保存してから指定した時間が経った state を、Durable Object の alarm で削除します。削除した後にそのメッセージを操作すると「期限切れ」になります。`ttlMs` を省略すると削除しません。
 
 ## Context
 
@@ -175,4 +175,4 @@ export const Themed = defineView("themed", () => (
 ));
 ```
 
-Provider の値は保存しません。描画のたびに Provider に渡した値を使います。
+Provider の値は state と違って保存せず、描画のたびに Provider に渡した値を使います。
