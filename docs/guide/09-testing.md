@@ -1,6 +1,6 @@
 # テスト
 
-`disact/testing` の `renderView` で view を描画し、表示されている文字やボタンのラベルで部品を探して操作できます。Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられます。書き方は React Testing Library に似せています。
+`disact/testing` の `renderView` を使うと、Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられます。`renderView` で view を描画し、表示されている文字やボタンのラベルで部品を探して操作します。書き方は React Testing Library に似せています。
 
 テストランナーは問いません。以下の例は Vitest で書いています。
 
@@ -19,7 +19,7 @@ describe("Counter", () => {
   });
 ```
 
-`renderView(view, props, options)` は、view をスラッシュコマンドへの返信として描画し、`screen`・`user`・`settle` を返します。内部で `createDisact` を呼ぶので、view を登録する必要はありません。`options` には `createDisact` のオプション（`dev`・`deferAfterMs`・`messages` など）も渡せます。`store` を省略するとメモリ上のストアを使うので、`storage: "store"` の view もそのまま描画できます。
+`renderView(view, props, options)` は、view をスラッシュコマンドへの返信として描画し、`screen`・`user`・`settle` を返します。`renderView` が内部で `createDisact` を呼んで view を登録するので、テストの側で登録する必要はありません。`options` には、次の表のオプションのほかに `createDisact` のオプション（`dev`・`deferAfterMs`・`messages` など）も渡せます。`store` を省略するとメモリ上のストアを使うので、`storage: "store"` の view もそのまま描画できます。
 
 | オプション | 内容                                                                                     |
 | ---------- | ---------------------------------------------------------------------------------------- |
@@ -53,7 +53,7 @@ describe("Counter", () => {
 | `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る |
 | `closeModal()`                | modal を閉じる（Discord には何も送られない）              |
 
-どの操作も、第 2（`select` は第 3）引数の `as` で操作するユーザーを変えられます。`access` を確かめるテストに使います。
+どの操作も、第 2 引数（`select` は第 3 引数）の `as` で、操作するユーザーを変えられます。`access` を確かめるテストでは、これでコマンドを実行した人以外に操作させます。
 
 ```tsx
 test("コマンドを実行した人以外が押しても値は変わらず、その人にだけエラーが届く", async () => {
@@ -68,7 +68,7 @@ test("コマンドを実行した人以外が押しても値は変わらず、�
 });
 ```
 
-`UserSelect` などで選ぶときは、Discord が付ける解決済みの情報を `resolved` で渡します。
+`UserSelect` などで選ぶときは、本物の interaction では Discord が付ける解決済みの情報を、`resolved` で渡します。
 
 ```tsx
 await user.select("担当者を選ぶ", [OTHER_USER.id], {
@@ -89,7 +89,7 @@ modal は、ボタンで開いてから `submitModal` で送ります。
 
 ## 後から届く更新を待つ
 
-操作は、最初の応答が返った時点で終わります。`flush` の後の更新、自動の defer の後の更新、`Suspense` の差し替えは webhook での編集として後から届くので、`find...` で表示を待つか、`settle()` で応答の後の処理がすべて終わるのを待ちます。`renderView` は Discord の REST API のモックを使い、webhook での編集も本物と同じ流れで画面に反映します。
+`user` の操作は、最初の応答が返った時点で終わります。`flush` の後の更新、自動の defer の後の更新、`Suspense` の差し替えは webhook での編集として後から届くので、`find...` で表示を待つか、`settle()` で応答の後の処理がすべて終わるのを待ちます。`renderView` は Discord の REST API のモックを使うので、webhook での編集も本物と同じ流れで `screen` に反映されます。
 
 ```tsx
   test("時間のかかる集計は、先に「集計中」で表示し、できしだい差し替える", async () => {
@@ -118,7 +118,7 @@ const after = await screen.findByText("1");
 
 ## 添付ファイル
 
-`screen.files()` で添付ファイルの中身を確かめられます。`dev: true` にすると、`attachment://` の参照先が `files` にあるかも確かめます。
+添付ファイルの中身は `screen.files()` で確かめられます。`dev: true` を渡すと、描画するときに `attachment://` の参照先が `files` にあるかも確かめます。
 
 ```tsx
 // dev: true にすると、attachment:// の参照先が files にあるかも確かめる

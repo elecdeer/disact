@@ -18,10 +18,10 @@ export const Counter = defineView("counter", (props: { initial: number }) => {
 });
 ```
 
-- ボタンやセレクトメニューの操作を `onClick` などの handler で受け取り、`useState` の state を変えるとメッセージが描画し直されます
-- 常駐プロセスは要りません。interaction が届くたびに、custom_id（または外部のストア）に保存した props と state からメッセージを描画し直して、押された部品の handler を探します。そのため Cloudflare Workers の HTTP Interactions で動きます。Node.js のサーバーや、Gateway で interaction を受け取る常駐 Bot でも使えます
-- 処理が 3 秒の応答期限に間に合わなければ自動で defer し、続きを webhook での編集で反映します。`Suspense` で、データの取得を待たずに先に応答できます
-- modal、ファイル添付、ページ送りのセレクトメニューなどの UI 部品、テスト用のライブラリ（`disact/testing`）、ブラウザで操作できるシミュレータがあります
+- ボタンやセレクトメニューの操作は、`onClick` などの handler で受け取ります。handler で `useState` の state を変えると、disact がメッセージを描画し直します
+- 常駐プロセスが無くても動くので、Cloudflare Workers の HTTP Interactions で使えます。disact はコンポーネントのツリーをメモリに残さず、interaction が届くたびに、custom_id（または外部のストア）に保存した props と state からメッセージを描画し直して、押された部品の handler を探すためです。Node.js のサーバーや、Gateway で interaction を受け取る常駐 Bot でも使えます
+- 処理が 3 秒の応答期限に間に合わないときは自動で defer し、処理が終わったら webhook でメッセージを編集します。`Suspense` を使うと、データの取得を待たずに、取得できた部分から先に応答できます
+- そのほか、modal、ファイル添付、ページ送りのセレクトメニューなどの UI 部品、テスト用のライブラリ（`disact/testing`）、Bot をブラウザから操作できるシミュレータがあります
 
 ## インストール
 
@@ -48,7 +48,7 @@ disact の Bot は、次の 3 段階で作ります。
 2. `createDisact` に view を登録する
 3. `createInteractionHandler` で、Discord から届く HTTP リクエストを処理する handler を作り、スラッシュコマンドと view を結びつける
 
-view は冒頭の `Counter` です。`useState` の初期値は props だけから決まる値にしてください（理由は [hooks と state](docs/guide/02-state.md) で説明します）。
+view には冒頭の `Counter` を使います。`useState` の初期値は、props だけから決まる値にします（理由は [hooks と state](docs/guide/02-state.md#初期値の制約) で説明します）。
 
 Cloudflare Workers のエントリでは、次のように handler を作ります。
 
@@ -74,9 +74,9 @@ export default {
 } satisfies ExportedHandler<Env>;
 ```
 
-`publicKey` は Developer Portal に表示されるアプリケーションの公開鍵で、handler はこれでリクエストの署名を検証します。Developer Portal の「Interactions Endpoint URL」に Worker の URL を設定すると、`/counter` コマンドにカウンターのメッセージで返信します。
+`publicKey` は Developer Portal に表示されるアプリケーションの公開鍵で、handler はこれでリクエストの署名を検証します。
 
-スラッシュコマンドの登録は disact の対象外です。Discord API の `PUT /applications/{id}/commands` で登録してください（[サンプル Bot の登録スクリプト](examples/bot/scripts/register-commands.ts)）。
+Developer Portal の「Interactions Endpoint URL」に Worker の URL を設定し、`/counter` コマンドを登録すると、Bot がカウンターのメッセージで返信するようになります。スラッシュコマンドの登録は disact の対象外なので、Discord API の `PUT /applications/{id}/commands` で登録します（[サンプル Bot の登録スクリプト](examples/bot/scripts/register-commands.ts)）。
 
 ## 実行環境ごとの始め方
 
@@ -84,11 +84,11 @@ export default {
 
 上の例のとおり、`createInteractionHandler` が返す関数に `Request` と `ctx.waitUntil` を渡します。
 
-state を custom_id に収まらない量まで持つ view には、Durable Object に state を保存するストアを使います。`disact/cloudflare` の `DisactStateObject` と `createDurableObjectStateStore` の設定は、[hooks と state](docs/guide/02-state.md#durable-object-に保存する) で説明します。
+custom_id に収まらない量の state を持つ view には、Durable Object に state を保存するストアを使います。`disact/cloudflare` の `DisactStateObject` と `createDurableObjectStateStore` の設定は、[hooks と state](docs/guide/02-state.md#durable-object-に保存する) で説明します。
 
 ### Node.js
 
-`disact/node` の `toNodeListener` で、handler を `node:http` のサーバーにつなぎます。Workers の `ctx.waitUntil` の代わりに `createBackgroundTasks` で応答の後の処理を追跡し、終了時に待ちます。
+`disact/node` の `toNodeListener` で、handler を `node:http` のサーバーにつなぎます。Workers の `ctx.waitUntil` に当たるものとして、`createBackgroundTasks` で応答の後の処理を追跡し、プロセスを終える前にそれらの完了を待ちます。
 
 ```ts
 import { createServer } from "node:http";
@@ -118,13 +118,13 @@ process.on("SIGTERM", () => {
 });
 ```
 
-常駐プロセスなので、`createMemoryStateStore` でメモリ上に state を保存できます。プロセスを再起動すると保存した state は消え、その view の古いメッセージを操作すると「期限切れ」になります。
+常駐プロセスなので、`createMemoryStateStore` でメモリ上に state を保存できます。ただし、プロセスを再起動すると保存した state は消えるので、再起動の前に送ったメッセージを操作すると「期限切れ」になります。
 
 `createInteractionHandler` は Web 標準の `Request` と `Response` を扱うので、Hono などのフレームワークのルートからも呼べます。
 
 ### Gateway（discord.js などの常駐 Bot）
 
-常駐 Bot が Gateway で受け取った interaction は、`createGatewayHandler` で処理します。署名の検証や HTTP を通さず、最初の応答を REST の callback エンドポイントに送ります。コマンド・ボタン・modal の扱いは `createInteractionHandler` と同じです。
+常駐 Bot が Gateway で受け取った interaction は、`createGatewayHandler` で処理します。コマンド・ボタン・modal の扱いは `createInteractionHandler` と同じで、違うのは最初の応答の返し方です。HTTP のリクエストを受けないので署名の検証は行わず、最初の応答を HTTP のレスポンスではなく REST の callback エンドポイントに送ります。
 
 ```ts
 /**
@@ -141,7 +141,7 @@ export const createCounterGateway = (rest?: DiscordRestOptions): GatewayHandler 
 };
 ```
 
-`handle` には discord-api-types の形の生の JSON（`APIInteraction`）を渡します。discord.js の `interactionCreate` で受け取る `Interaction` はクラスのインスタンスで、`toJSON()` も API の JSON とは形が違うため使えません。代わりに `raw` イベントで `INTERACTION_CREATE` パケットの `d` を渡します。
+`handle` には、discord-api-types の形の生の JSON（`APIInteraction`）を渡します。discord.js の `interactionCreate` で受け取る `Interaction` はクラスのインスタンスで、`toJSON()` の結果も API の JSON とは形が違うので、どちらも `handle` には渡せません。代わりに、`raw` イベントで受け取る `INTERACTION_CREATE` パケットの `d` を渡します。
 
 <!-- unchecked -->
 
@@ -163,10 +163,10 @@ process.on("SIGTERM", () => {
 });
 ```
 
-- discord.js は同じ interaction を `interactionCreate` でも通知します。disact が処理する interaction に `interaction.reply()` などで応答しないでください（応答は 1 回しかできません）。`handle` は、disact も `fallback` も処理しなかった interaction に対して `"unhandled"` を返すので、その場合だけ discord.js 側で応答します
+- discord.js は同じ interaction を `interactionCreate` でも通知します。interaction への最初の応答は 1 回しかできないので、disact が処理した interaction に `interaction.reply()` などで応答すると失敗します。`handle` は、disact も `fallback` も処理しなかった interaction に `"unhandled"` を返すので、その場合だけ discord.js 側で応答します
 - `@discordjs/core` を使う場合は、`client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => gateway.handle(data))` のように、受け取った `data` をそのまま渡せます
 - callback と webhook は interaction token で認証するので、disact に Bot のトークンは要りません
-- `handle` は例外を `onError`（省略時は `console.error`）に渡し、reject しません。結果は `"responded" | "unhandled" | "failed"` で返します
+- `handle` が返す Promise は reject しません。処理の結果は `"responded" | "unhandled" | "failed"` で返し、例外は `onError`（省略時は `console.error`）に渡します
 
 ## ガイド
 
@@ -183,7 +183,7 @@ process.on("SIGTERM", () => {
 9. [テスト](docs/guide/09-testing.md)
 10. [シミュレータ](docs/guide/10-simulator.md)
 
-動くコードの全体は、Workers と Node.js の両方で動く[サンプル Bot](examples/bot/README.md) を見てください。
+Bot 全体のコードは、Workers と Node.js の両方で動く[サンプル Bot](examples/bot/README.md) にあります。
 
 ## 開発に参加する
 

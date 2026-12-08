@@ -4,7 +4,7 @@ modal（入力フォームのダイアログ）は、`defineModal` で中身を�
 
 ## `defineModal`
 
-`defineModal` の型引数は、`open` に渡す props の型と、submit された値の型です。描画関数の第 2 引数に、値の型に結びついた入力欄のコンポーネントが渡されます。
+`defineModal` の型引数は、`open` に渡す props の型と、submit された値の型です。描画関数は、第 2 引数で、値の型に結びついた入力欄のコンポーネントを受け取ります。
 
 ```tsx
 /** submit された値の型。省略できる入力欄は undefined を含める */
@@ -30,7 +30,7 @@ const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
 );
 ```
 
-入力欄の `name` は値の型のキーで、値の型に合わない入力欄を置くと型エラーになります。値の型が `undefined` を含む入力欄には `required={false}` が必要で、含まない入力欄には付けられません。入力欄の置き忘れは型で検出できないので、`createDisact({ dev: true })` にすると、置いていない入力欄の値を読んだときにエラーにします。
+入力欄の `name` は値の型のキーで、値の型に合わない入力欄を置くと型エラーになります。値の型が `undefined` を含む入力欄には `required={false}` が必要で、含まない入力欄には付けられません。ただし、入力欄の置き忘れは型では検出できません。`createDisact({ dev: true })` にすると、置いていない入力欄の値を読んだときにエラーにします。
 
 | 入力欄                                                           | 値の型                                       |
 | ---------------------------------------------------------------- | -------------------------------------------- |
@@ -42,13 +42,13 @@ const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
 | `UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` | 解決済みのユーザー・ロール・チャンネルの配列 |
 | `FileUpload`                                                     | `readonly APIAttachment[]`                   |
 
-入力欄は `label` と `description` を持ち、Discord の Label で包んで出力します。`<Modal>` の子には、入力欄のほかに `TextDisplay` も置けます。
+入力欄は `label` と `description` を持ち、disact はそれらを Discord の Label で包んで出力します。`<Modal>` の子には、入力欄のほかに `TextDisplay` も置けます。
 
-Discord の modal には、クライアントが「送信」と「キャンセル」を自動で付けます。キャンセルは Bot に通知されません。
+modal の「送信」と「キャンセル」のボタンは、Discord のクライアントが自動で付けます。キャンセルは Bot に通知されません。
 
 ### 値を検証する
 
-`defineModal` の第 3 引数の `schema` に、[Standard Schema](https://standardschema.dev/) に対応したスキーマ（zod・valibot など）を渡すと、submit された値を検証してから `onSubmit` に渡します。検証に失敗したら、エラーのメッセージを本人にだけ返します。値の型は、スキーマの出力の型になります。
+`defineModal` の第 3 引数の `schema` に、[Standard Schema](https://standardschema.dev/) に対応したスキーマ（zod・valibot など）を渡すと、disact は submit された値を検証してから `onSubmit` に渡します。検証に失敗したら、エラーのメッセージを本人にだけ返します。`onSubmit` が受け取る値の型は、スキーマの出力の型になります。
 
 <!-- unchecked -->
 
@@ -91,11 +91,11 @@ export const Feedback = defineView("feedback-view", (props: { topic: string }) =
 });
 ```
 
-- `open(props)` は、ボタンなどの handler の中で、最初の応答より前に呼びます。`flush` の後や、処理が遅れて自動で defer した後に呼ぶとエラーになります。Discord は modal を最初の応答としてしか開けないためです
-- `open` に渡した props は、submit まで view の state として保存し、`onSubmit` の第 2 引数で受け取れます。そのため props は JSON として保存できる値に限ります
+- `open(props)` は、ボタンなどの handler の中で、最初の応答より前に呼びます。Discord は modal を最初の応答としてしか開けないので、`flush` の後や、処理が遅れて自動で defer した後に呼ぶとエラーになります
+- `open` に渡した props は、submit まで view の state として保存し、`onSubmit` の第 2 引数で渡します。そのため props は JSON として保存できる値に限ります
 - `onSubmit` の第 3 引数には、submit したユーザー（`user`）、interaction、`reject` が入っています。`reject(message)` は理由を本人にだけ返し、state を変えません
-- `onSubmit` で state を変えると、メッセージを描画し直して更新します。`open` と同じ handler で変えた state も保存しますが、modal で応答するので、表示は submit まで変わりません
+- `onSubmit` で state を変えると、メッセージを描画し直して更新します。`open` と同じ handler で変えた state も保存しますが、その操作には modal で応答するので、表示は submit まで変わりません
 
-modal の custom_id には、view の state と同じ形（埋め込みか store の参照）で view の情報を入れます。そのため、submit が届いた時点の state で view を復元し、`onSubmit` を実行できます。
+submit が届いた時点の state で view を復元できるのは、modal の custom_id に、view の state と同じ形（埋め込みか store の参照）で view の情報を入れているためです。disact は submit の custom_id から view を復元してから `onSubmit` を実行します。
 
 現在のところ、modal は view の中からだけ開けます。スラッシュコマンドへの応答として modal を直接開く機能はありません。

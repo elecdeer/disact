@@ -4,7 +4,7 @@
 
 ## handler
 
-`Button` の `onClick` と、セレクトメニューの `onSelect` が handler です。handler に渡される `ComponentEvent` には、操作の情報が入っています。
+handler は、`Button` の `onClick` と、セレクトメニューの `onSelect` に渡す関数です。handler が受け取る `ComponentEvent` には、操作の情報が入っています。
 
 | フィールド    | 内容                                                                      |
 | ------------- | ------------------------------------------------------------------------- |
@@ -46,9 +46,9 @@ export const Poll = defineView(
 );
 ```
 
-handler は async 関数にできます。handler で例外が起きると、disact は state を保存せずに、本人にだけ「処理中にエラーが発生しました。」と返し、例外を `createDisact` の `onError` に渡します。
+handler は async 関数にもできます。handler で例外が起きると、disact は state を保存せずに、本人にだけ「処理中にエラーが発生しました。」と返し、例外を `createDisact` の `onError` に渡します。
 
-handler は保存されません。disact は押された部品の位置を custom_id に入れておき、interaction が届いたら、保存した props と state で描画し直してその位置の handler を探します。そのため、handler の中では描画時の props・state・変数をそのまま参照できます。
+handler は関数なので、custom_id にもストアにも保存できません。代わりに disact は押された部品の位置を custom_id に入れておき、interaction が届いたら、保存した props と state で描画し直してその位置の handler を探します。描画し直したときの handler を実行するので、handler の中から描画時の props・state・変数をそのまま参照できます。
 
 ## 誰が操作できるか
 
@@ -81,11 +81,11 @@ export const AdminPanel = defineView(
 );
 ```
 
-許可されていないユーザーが操作すると、handler を実行せず、本人にだけ拒否のメッセージを返します。拒否のメッセージは `access` の値によらず同じ文言（「このメッセージを操作できるのは、コマンドを実行した人だけです。」）で、`createDisact` の `messages.forbidden` で変えられます。`messages` では、ほかに期限切れ（`expired`）・エラー（`error`）・競合（`conflict`）の文言も変えられます。
+許可されていないユーザーが操作すると、disact は handler を実行せず、本人にだけ拒否のメッセージを返します。拒否のメッセージは `access` の値によらず「このメッセージを操作できるのは、コマンドを実行した人だけです。」なので、上の `AdminPanel` のように `access` を関数にした場合は、`createDisact` の `messages.forbidden` で文言を変えます。`messages` では、ほかに期限切れ（`expired`）・エラー（`error`）・競合（`conflict`）の文言も変えられます。
 
 ## セレクトメニュー
 
-セレクトメニューは、選択中の値を `value` に渡し、`onSelect` で受け取った値で state を変える、制御されたコンポーネントとして書けます。
+セレクトメニューは、選択中の値を `value` に渡し、`onSelect` で受け取った値で state を変える、制御されたコンポーネントとして書きます。
 
 ```tsx
 /** 選んだ値を state に持ち、value に渡す */
@@ -112,9 +112,9 @@ export const ColorPicker = defineView("color-picker", () => {
 });
 ```
 
-`value` を省略すると、ライブラリが内部の state で直前の選択を保持し、描画し直した後も選択を表示します。選んだ値を表示や処理に使わず、選択だけを残したいときは `value` を省略できます。選んだ値で表示を変えたり、選択を外したりするときは、上の例のように state に持って `value` に渡してください。`value` を渡している間は、内部の state は使われません。
+`value` は省略することもできます。省略すると、disact が内部の state で直前の選択を保持し、描画し直した後も選択を表示します。選んだ値を表示や処理に使わず、選択の表示だけを残したいときは、これで足ります。選んだ値で表示を変えたり、選択を外したりするときは、上の例のように選んだ値を state に持って `value` に渡します。`value` を渡している間は、内部の state を使いません。
 
-`UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` の `onSelect` には、ID ではなく解決済みの情報が渡されます。`UserSelect` なら `{ user, member }` の配列です。`value` には ID を渡します（`MentionableSelect` は `{ id, type }`）。
+`UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` の `onSelect` は、ID ではなく解決済みの情報を受け取ります。`UserSelect` なら `{ user, member }` の配列です。一方、`value` には ID を渡します（`MentionableSelect` は `{ id, type }`）。
 
 ```tsx
 /** UserSelect の onSelect には、解決済みのユーザーの情報が渡される */
@@ -153,7 +153,7 @@ export const Assignee = defineView("assignee", () => {
 
 描画中のコンポーネントでは、`useInteraction()` で描画のきっかけになった interaction の情報（`interaction`・`user`・`guildId`・`channelId`・`locale`）を読めます。上の `Assignee` では、操作したユーザーの言語を表示しています。
 
-最初の描画（コマンドへの返信）ではコマンドの interaction の情報、ボタンなどの操作の後の描画では、その操作の interaction の情報が入ります。同じメッセージでも、誰が操作したかによって値が変わるので、`useState` の初期値には使わないでください（[初期値の制約](02-state.md#初期値の制約)）。interaction を伴わない描画（`createDisact` の `renderMessage` を interaction なしで呼んだ場合）では、どの値も `undefined` です。
+最初の描画（コマンドへの返信）ではコマンドの interaction の情報が入り、ボタンなどの操作の後の描画ではその操作の interaction の情報が入ります。同じメッセージでも誰が操作したかによって値が変わるので、`useState` の初期値には使えません（[初期値の制約](02-state.md#初期値の制約)）。interaction を伴わない描画（`createDisact` の `renderMessage` を interaction なしで呼んだ場合）では、どの値も `undefined` です。
 
 ## コマンド
 
@@ -183,4 +183,4 @@ export const commands: InteractionHandlerOptions["commands"] = {
 - handler は `reply` を使わずに、discord-api-types の形の応答（`APIInteractionResponse`）を返すこともできます
 - handler の処理が遅い場合は自動で defer します。defer した返信を本人にだけ見せるには、`{ handle, ephemeral: true }` の形で書きます（[応答と時間制限](04-response.md#コマンドの-defer)）
 
-ボタンやセレクトメニューのうち、disact が作ったものでない custom_id の interaction や、`commands` に無いコマンド、オートコンプリートなどは `fallback` に渡します。`fallback` が `undefined` を返すと、HTTP の handler は 400 を返し、Gateway の handler は `"unhandled"` を返します。
+disact が処理しない interaction（disact が作ったものでない custom_id のボタンやセレクトメニュー、`commands` に無いコマンド、オートコンプリートなど）は、`fallback` に渡します。`fallback` が `undefined` を返すと、HTTP の handler は 400 を返し、Gateway の handler は `"unhandled"` を返します。
