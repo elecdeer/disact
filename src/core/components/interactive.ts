@@ -10,7 +10,7 @@ import type {
   ChannelType,
   SelectMenuDefaultValueType,
 } from "discord-api-types/v10";
-import type { DisactNode } from "../element.ts";
+import { createElement, type DisactElement, type DisactNode } from "../element.ts";
 import {
   type ComponentEvent,
   type SelectedChannel,
@@ -23,7 +23,8 @@ import {
   selectedUsers,
   selectedValues,
 } from "../event.ts";
-import { createHost, type HostNode, type SerializeContext } from "../host.ts";
+import { createHost, type HostComponent, type HostNode, type SerializeContext } from "../host.ts";
+import { useState } from "../hooks.ts";
 import type { Emoji, HandlerResult, TextChildren } from "./types.ts";
 import { checkIntegerRange, checkMaxLength } from "./validate.ts";
 
@@ -152,9 +153,9 @@ export interface StringSelectProps extends SelectBaseProps {
 }
 
 /**
- * 文字列の選択肢から選ぶセレクトメニュー。ActionRow の子に置く。
+ * StringSelect の host 要素。value を省略したときの選択の保持は StringSelect が行う。
  */
-export const StringSelect = createHost<StringSelectProps, APIStringSelectComponent>({
+export const StringSelectHost = createHost<StringSelectProps, APIStringSelectComponent>({
   name: "StringSelect",
   events: {
     select: { prop: "onSelect", args: (event) => [selectedValues(event.interaction), event] },
@@ -218,9 +219,9 @@ export interface ChannelSelectProps extends AutoPopulatedSelectProps<SelectedCha
 }
 
 /**
- * ユーザーを選ぶセレクトメニュー。ActionRow の子に置く。
+ * UserSelect の host 要素。value を省略したときの選択の保持は UserSelect が行う。
  */
-export const UserSelect = createHost<UserSelectProps, APIUserSelectComponent>({
+export const UserSelectHost = createHost<UserSelectProps, APIUserSelectComponent>({
   name: "UserSelect",
   events: {
     select: { prop: "onSelect", args: (event) => [selectedUsers(event.interaction), event] },
@@ -241,9 +242,9 @@ export const UserSelect = createHost<UserSelectProps, APIUserSelectComponent>({
 });
 
 /**
- * ロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ * RoleSelect の host 要素。value を省略したときの選択の保持は RoleSelect が行う。
  */
-export const RoleSelect = createHost<RoleSelectProps, APIRoleSelectComponent>({
+export const RoleSelectHost = createHost<RoleSelectProps, APIRoleSelectComponent>({
   name: "RoleSelect",
   events: {
     select: { prop: "onSelect", args: (event) => [selectedRoles(event.interaction), event] },
@@ -264,9 +265,12 @@ export const RoleSelect = createHost<RoleSelectProps, APIRoleSelectComponent>({
 });
 
 /**
- * ユーザーとロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ * MentionableSelect の host 要素。value を省略したときの選択の保持は MentionableSelect が行う。
  */
-export const MentionableSelect = createHost<MentionableSelectProps, APIMentionableSelectComponent>({
+export const MentionableSelectHost = createHost<
+  MentionableSelectProps,
+  APIMentionableSelectComponent
+>({
   name: "MentionableSelect",
   events: {
     select: { prop: "onSelect", args: (event) => [selectedMentionables(event.interaction), event] },
@@ -287,9 +291,9 @@ export const MentionableSelect = createHost<MentionableSelectProps, APIMentionab
 });
 
 /**
- * チャンネルを選ぶセレクトメニュー。ActionRow の子に置く。
+ * ChannelSelect の host 要素。value を省略したときの選択の保持は ChannelSelect が行う。
  */
-export const ChannelSelect = createHost<ChannelSelectProps, APIChannelSelectComponent>({
+export const ChannelSelectHost = createHost<ChannelSelectProps, APIChannelSelectComponent>({
   name: "ChannelSelect",
   events: {
     select: { prop: "onSelect", args: (event) => [selectedChannels(event.interaction), event] },
@@ -308,6 +312,103 @@ export const ChannelSelect = createHost<ChannelSelectProps, APIChannelSelectComp
       ...selectBaseFields(props),
     };
   },
+});
+
+// ---------------------------------------------------------------- Uncontrolled selects
+
+interface SelectionProps<V, S> {
+  readonly value?: readonly V[];
+  readonly onSelect?: (selected: readonly S[], event: ComponentEvent) => HandlerResult;
+}
+
+/** 選択を state に保存するときの、値と文字列の変換 */
+interface SelectionCodec<V, S> {
+  /** state に保存した文字列を value に戻す */
+  readonly decode: (key: string) => V | undefined;
+  /** onSelect に渡す選ばれたものを、state に保存する文字列にする */
+  readonly encode: (selected: S) => string;
+}
+
+/**
+ * value を省略したときに、直前の選択を内部の state で保持するセレクトメニューを作る。
+ * value を渡したときは渡した値をそのまま表示する（制御コンポーネント）。
+ */
+const withSelectionState = <V, S, P extends SelectionProps<V, S>>(
+  name: string,
+  host: HostComponent<P>,
+  codec: SelectionCodec<V, S>,
+): ((props: P) => DisactElement) => {
+  const component = (props: P): DisactElement => {
+    // hook は value の有無によらず呼ぶ。value を渡した場合は初期値のままなので、state は保存されない。
+    // 値は文字列の配列にして保存する（MentionableSelect の { id, type } も 1 つの文字列にすると custom_id が短くなる）
+    const [selected, setSelected] = useState<readonly string[] | null>(null);
+    const value =
+      props.value ??
+      selected?.flatMap((key) => {
+        const decoded = codec.decode(key);
+        return decoded === undefined ? [] : [decoded];
+      });
+    const onSelect = (items: readonly S[], event: ComponentEvent): HandlerResult => {
+      if (props.value === undefined) setSelected(items.map(codec.encode));
+      return props.onSelect?.(items, event);
+    };
+    return createElement(host, { ...props, value, onSelect }, null);
+  };
+  // エラーメッセージの位置に部品の名前を出す
+  Object.defineProperty(component, "name", { value: name });
+  return component;
+};
+
+/** 文字列の値をそのまま保存する */
+const identity = (key: string): string => key;
+
+/**
+ * 文字列の選択肢から選ぶセレクトメニュー。ActionRow の子に置く。
+ * value を省略すると、直前の選択を内部の state で保持する。
+ */
+export const StringSelect = withSelectionState("StringSelect", StringSelectHost, {
+  decode: identity,
+  encode: (value: string) => value,
+});
+
+/**
+ * ユーザーを選ぶセレクトメニュー。ActionRow の子に置く。
+ * value を省略すると、直前の選択を内部の state で保持する。
+ */
+export const UserSelect = withSelectionState("UserSelect", UserSelectHost, {
+  decode: identity,
+  encode: (selected: SelectedUser) => selected.user.id,
+});
+
+/**
+ * ロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ * value を省略すると、直前の選択を内部の state で保持する。
+ */
+export const RoleSelect = withSelectionState("RoleSelect", RoleSelectHost, {
+  decode: identity,
+  encode: (selected: SelectedRole) => selected.id,
+});
+
+/**
+ * ユーザーとロールを選ぶセレクトメニュー。ActionRow の子に置く。
+ * value を省略すると、直前の選択を内部の state で保持する。
+ */
+export const MentionableSelect = withSelectionState("MentionableSelect", MentionableSelectHost, {
+  decode: (key) => {
+    const [type, id] = key.split(":");
+    return (type === "user" || type === "role") && id !== undefined ? { id, type } : undefined;
+  },
+  encode: (selected: SelectedMentionable) =>
+    selected.type === "user" ? `user:${selected.user.id}` : `role:${selected.role.id}`,
+});
+
+/**
+ * チャンネルを選ぶセレクトメニュー。ActionRow の子に置く。
+ * value を省略すると、直前の選択を内部の state で保持する。
+ */
+export const ChannelSelect = withSelectionState("ChannelSelect", ChannelSelectHost, {
+  decode: identity,
+  encode: (selected: SelectedChannel) => selected.id,
 });
 
 // ---------------------------------------------------------------- helpers

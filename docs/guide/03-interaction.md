@@ -85,7 +85,7 @@ export const AdminPanel = defineView(
 
 ## セレクトメニュー
 
-セレクトメニューは、選択中の値を `value` に渡し、`onSelect` で受け取った値で state を変える、制御されたコンポーネントとして書きます。
+セレクトメニューは、選択中の値を `value` に渡し、`onSelect` で受け取った値で state を変える、制御されたコンポーネントとして書けます。
 
 ```tsx
 /** 選んだ値を state に持ち、value に渡す */
@@ -112,7 +112,7 @@ export const ColorPicker = defineView("color-picker", () => {
 });
 ```
 
-`value` を渡さないと、選んだ後に描画し直したメッセージでは、選択が外れて placeholder の表示に戻ります。選択を表示に残したいときは、上の例のように state に持って `value` に渡してください。
+`value` を省略すると、ライブラリが内部の state で直前の選択を保持し、描画し直した後も選択を表示します。選んだ値を表示や処理に使わず、選択だけを残したいときは `value` を省略できます。選んだ値で表示を変えたり、選択を外したりするときは、上の例のように state に持って `value` に渡してください。`value` を渡している間は、内部の state は使われません。
 
 `UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` の `onSelect` には、ID ではなく解決済みの情報が渡されます。`UserSelect` なら `{ user, member }` の配列です。`value` には ID を渡します（`MentionableSelect` は `{ id, type }`）。
 
