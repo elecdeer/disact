@@ -1,10 +1,12 @@
 # テスト
 
-`disact/testing` の `renderView` で view を描画し、表示されている文字やボタンのラベルで部品を探して操作できます。Discord にも Bot のサーバーにもつながずに、view の振る舞いを確かめられます。書き方は React Testing Library に似せています。
+`disact/testing` の `renderView` を使うと、Discord にも Bot のサーバーにもつながずに view の振る舞いを確かめられます。書き方は React Testing Library に似せており、表示されている文字やボタンのラベルで部品を探して操作できます。
 
-テストランナーは問いません。以下の例は Vitest で書いています。
+テストランナーは問いません。以降の例は Vitest で書いています。
 
 ## `renderView`
+
+`renderView(view, props, options)` は、view をスラッシュコマンドへの返信として描画し、`screen`・`user`・`settle` を返します。次の例では、描画したカウンターのボタンを押し、表示されたテキストを検証しています。
 
 ```tsx
 describe("Counter", () => {
@@ -19,18 +21,22 @@ describe("Counter", () => {
   });
 ```
 
-`renderView(view, props, options)` は、view をスラッシュコマンドへの返信として描画し、`screen`・`user`・`settle` を返します。内部で `createDisact` を呼ぶので、view を登録する必要はありません。`options` には `createDisact` のオプション（`dev`・`deferAfterMs`・`messages` など）も渡せます。`store` を省略するとメモリ上のストアを使うので、`storage: "store"` の view もそのまま描画できます。
+`renderView` は内部で `createDisact` を呼ぶため、事前に view を登録する必要はありません。`store` を省略するとメモリ上のストアを使うため、`storage: "store"` の view もそのまま描画できます。
 
-| オプション | 内容                                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| `user`     | 操作するユーザー。省略時は `TEST_USER`                                                   |
-| `invoker`  | コマンドを実行したユーザー。省略時は `user`。`null` ならコマンドへの応答でないメッセージ |
-| `guildId`  | 指定するとサーバー内の操作になり、`member` が入る                                        |
-| `views`    | 一緒に登録する view                                                                      |
+`options` には `createDisact` のオプション（`dev`・`deferAfterMs`・`messages` など）のほか、次の表に示すテスト用のオプションも渡せます。
 
-## 部品を探す（`screen`）
+| オプション | 内容                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------- |
+| `user`     | 操作するユーザー。省略時は `TEST_USER`                                                 |
+| `invoker`  | コマンドを実行したユーザー。省略時は `user`。`null` ならコマンドの返信でないメッセージ |
+| `guildId`  | 指定するとサーバー内の操作になり、`member` が入る                                      |
+| `views`    | 一緒に登録する view                                                                    |
 
-| メソッド                                   | 内容                                                             |
+## `screen` で表示内容や部品を調べる
+
+`renderView` が返す `screen` を使うと、表示されているメッセージの本文や部品、エラーメッセージ、添付ファイルなどを取得できます。
+
+| メソッド・プロパティ                       | 内容                                                             |
 | ------------------------------------------ | ---------------------------------------------------------------- |
 | `texts()`                                  | `TextDisplay` の本文（Markdown）を表示順に返す                   |
 | `getByText` / `queryByText` / `findByText` | 照合（文字列か正規表現）に一致する本文を返す                     |
@@ -42,9 +48,17 @@ describe("Counter", () => {
 | `message`                                  | 表示中のメッセージの JSON                                        |
 | `debug()`                                  | メッセージと modal の構造をテキストで返す                        |
 
-`get...` は見つからなければ例外を投げ、例外のメッセージに `debug()` の出力を含めます。`query...` は `undefined` を返します。`find...` は見つかるまで待ちます（既定で 1000 ミリ秒）。
+テキストや部品を探すメソッドは、接頭辞によって見つからないときの挙動が異なります。`get...` は例外を投げ、そのメッセージに `debug()` の出力を含めます。`query...` は `undefined` を返し、`find...` は見つかるまで待ちます（既定で 1000 ミリ秒）。
 
-## 操作する（`user`）
+メッセージに添付されたファイルの中身は、`screen.files()` で確かめられます。あわせて `renderView` のオプションで `dev: true` を指定すると、`attachment://` の参照先が `files` にあるかも検証します。
+
+```tsx
+const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: true });
+```
+
+## `user` で操作を再現する
+
+`renderView` が返す `user` を使うと、ボタンのクリックやセレクトメニューの選択といった操作を実行できます。
 
 | メソッド                      | 内容                                                      |
 | ----------------------------- | --------------------------------------------------------- |
@@ -53,7 +67,7 @@ describe("Counter", () => {
 | `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る |
 | `closeModal()`                | modal を閉じる（Discord には何も送られない）              |
 
-どの操作も、第 2（`select` は第 3）引数の `as` で操作するユーザーを変えられます。`access` を確かめるテストに使います。
+どの操作も、第 2 引数（`select` は第 3 引数）の `as` で操作するユーザーを変えられます。この指定は、`access` を確かめるテストで使います。次の例では、コマンドを実行した人以外がボタンを押したときの挙動を確かめています。
 
 ```tsx
 test("コマンドを実行した人以外が押しても値は変わらず、その人にだけエラーが届く", async () => {
@@ -68,7 +82,7 @@ test("コマンドを実行した人以外が押しても値は変わらず、�
 });
 ```
 
-`UserSelect` などで選ぶときは、Discord が付ける解決済みの情報を `resolved` で渡します。
+`UserSelect` などで値を選ぶときは、Discord が付ける解決済みの情報を `resolved` で渡します。
 
 ```tsx
 await user.select("担当者を選ぶ", [OTHER_USER.id], {
@@ -76,7 +90,7 @@ await user.select("担当者を選ぶ", [OTHER_USER.id], {
 });
 ```
 
-modal は、ボタンで開いてから `submitModal` で送ります。
+modal をテストするときは、ボタンで開いてから `submitModal` で入力内容を送ります。
 
 ```tsx
   test("modal で入力した内容を表示する", async () => {
@@ -89,7 +103,9 @@ modal は、ボタンで開いてから `submitModal` で送ります。
 
 ## 後から届く更新を待つ
 
-操作は、最初の応答が返った時点で終わります。`flush` の後の更新、自動の defer の後の更新、`Suspense` の差し替えは webhook での編集として後から届くので、`find...` で表示を待つか、`settle()` で応答の後の処理がすべて終わるのを待ちます。`renderView` は Discord の REST API のモックを使い、webhook での編集も本物と同じ流れで画面に反映します。
+`user` の操作は、最初の応答が返った時点で終わります。`flush` の後の更新、自動の defer の後の更新、`Suspense` の差し替えは webhook での編集として後から届きます。`renderView` は Discord の REST API のモックを使い、webhook での編集も本物と同じ流れで画面に反映します。
+
+特定の表示が差し替わるのを待つときは、`find...` メソッドを使います。
 
 ```tsx
   test("時間のかかる集計は、先に「集計中」で表示し、できしだい差し替える", async () => {
@@ -99,6 +115,8 @@ modal は、ボタンで開いてから `submitModal` で送ります。
     const stats = await screen.findByText(/^💬 直近 24 時間の発言: \*\*/);
 ```
 
+一方、特定の表示ではなく応答の後の処理がすべて終わるまで待ちたいときは、`renderView` が返す `settle()` を呼び出します。
+
 ```tsx
 const { screen, user, settle } = await renderView(ServerStatus, { delayMs: DELAY_MS });
 
@@ -106,7 +124,7 @@ await user.click("再試行");
 await settle();
 ```
 
-時間のかかる処理を含む view は、上の `delayMs` のように時間を props で受け取り、テストでは短くすると速く終わります。`deferAfterMs` を小さくすると、自動の defer や `Suspense` の fallback もテストできます（最初の描画も、本物のコマンドの返信と同じく `deferAfterMs` から 500 ミリ秒を引いた時刻まで `Suspense` の中身を待ちます）。
+時間のかかる処理を含む view は、前の `ServerStatus` の例にある `delayMs` のように時間を props で受け取り、テストでは短くすると速く終わります。`deferAfterMs` を小さくすると、自動の defer や `Suspense` の fallback もテストできます（最初の描画も、本物のコマンドの返信と同じく、描画を始めてから `deferAfterMs` から 500 ミリ秒を引いた時間が経つまで `Suspense` の中身を待ちます）。
 
 ```tsx
 const { screen, user } = await renderView(SlowCounter, { durationMs: 50 }, { deferAfterMs: 10 });
@@ -116,22 +134,14 @@ const first = screen.texts();
 const after = await screen.findByText("1");
 ```
 
-## 添付ファイル
-
-`screen.files()` で添付ファイルの中身を確かめられます。`dev: true` にすると、`attachment://` の参照先が `files` にあるかも確かめます。
-
-```tsx
-// dev: true にすると、attachment:// の参照先が files にあるかも確かめる
-const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: true });
-```
-
 ## 低レベルの API
 
-`renderView` で足りない場合のために、次のものも公開しています。
+`renderView` で足りない場合のために、次の API も公開しています。
 
 - `createCommandInteraction`・`createComponentInteraction`・`createModalSubmitInteraction`: テスト用の interaction の JSON を組み立てる
-- `createMockRest`: Discord の REST API のモック。`createDisact` やハンドラの `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
+- `createMockRest`: Discord の REST API のモック。`createDisact` や handler の `rest.fetch` に渡し、interaction token ごとに webhook と callback の処理を登録する
 - `createTestSession`: `renderView` より前からある、メッセージの JSON を直接扱うテスト用のセッション
+- `decodeCustomId`: `custom_id` の中身（view の名前・バージョン・props・state）を読む
 
 Gateway の handler は、`createMockRest` で callback エンドポイントを受けてテストできます。
 
@@ -152,5 +162,3 @@ Gateway の handler は、`createMockRest` で callback エンドポイントを
     );
     await gateway.drain();
 ```
-
-custom_id の中身（view の名前・バージョン・props・state）は `decodeCustomId` で読めます。
