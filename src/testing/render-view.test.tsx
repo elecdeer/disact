@@ -146,6 +146,25 @@ describe("renderView", () => {
     expect({ before, after }).toStrictEqual({ before: ["集計中"], after: "結果" });
   });
 
+  test("最初の描画では、deferAfterMs から余裕を引いた時刻まで Suspense の中身を待つ", async () => {
+    const Slow = async (): Promise<DisactNode> => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return <TextDisplay>結果</TextDisplay>;
+    };
+    const Report = defineView("slow-report", () => (
+      <Suspense fallback={<TextDisplay>集計中</TextDisplay>}>
+        <Slow />
+      </Suspense>
+    ));
+
+    // 締め切りは 600 - 500 = 100 ミリ秒後なので、300 ミリ秒かかる中身は間に合わない
+    const { screen } = await renderView(Report, {}, { deferAfterMs: 600 });
+    const before = screen.texts();
+    const after = await screen.findByText("結果");
+
+    expect({ before, after }).toStrictEqual({ before: ["集計中"], after: "結果" });
+  });
+
   test("flush で途中の表示を出し、残りは webhook での編集で反映される", async () => {
     const gate = Promise.withResolvers<void>();
     const Job = defineView("job", () => {
