@@ -1,5 +1,6 @@
 import type {
   APIComponentInLabel,
+  ChannelType,
   FileUploadType,
   APILabelComponent,
   APIModalInteractionResponseCallbackComponent,
@@ -72,9 +73,26 @@ export interface StringSelectFieldProps<K extends string = string> extends Selec
   readonly children?: DisactNode;
 }
 
+/** UserSelect と RoleSelect の props */
 export interface AutoSelectFieldProps<K extends string = string> extends SelectFieldBaseProps<K> {
   /** 選択済みにしておく ID */
   readonly defaultValue?: readonly string[];
+}
+
+export interface MentionableSelectFieldProps<
+  K extends string = string,
+> extends SelectFieldBaseProps<K> {
+  /** 選択済みにしておくユーザーまたはロール。ID だけではどちらか分からないため、種類も指定する */
+  readonly defaultValue?: readonly { readonly id: string; readonly type: "user" | "role" }[];
+}
+
+export interface ChannelSelectFieldProps<
+  K extends string = string,
+> extends SelectFieldBaseProps<K> {
+  /** 選択済みにしておくチャンネル ID */
+  readonly defaultValue?: readonly string[];
+  /** 選択肢に含めるチャンネルの種類 */
+  readonly channelTypes?: readonly ChannelType[];
 }
 
 export interface FileUploadFieldProps<K extends string = string> extends FieldBaseProps<K> {
@@ -197,42 +215,75 @@ export const StringSelectField = createHost<StringSelectFieldProps, APILabelComp
   },
 });
 
+/** default_values の 1 件。type は string enum だが、実体を import しないよう同じ文字列を使う */
+interface DefaultValue {
+  readonly id: string;
+  readonly type: "user" | "role" | "channel";
+}
+
 /**
  * ユーザー・ロール・メンション対象・チャンネルを選ぶ入力欄を作る。
+ * defaults で props の defaultValue を default_values に、extra で種類ごとの項目を作る。
  */
-const createAutoSelectField = (
+const createAutoSelectField = <Props extends SelectFieldBaseProps<string>>(
   name: string,
   type: 5 | 6 | 7 | 8,
-  defaultType: "user" | "role" | "channel",
+  defaults: (props: Props) => readonly DefaultValue[] | undefined,
+  extra: (props: Props) => Record<string, unknown> = () => ({}),
 ) =>
-  createHost<AutoSelectFieldProps, APILabelComponent>({
+  createHost<Props, APILabelComponent>({
     name,
     serialize(node, context) {
       const { props } = node;
       checkMaxLength(context, node, "placeholder", props.placeholder, MAX_SELECT_PLACEHOLDER);
       checkValueRange(context, node, props, MAX_OPTIONS);
-      const base = {
+      const defaultValues = defaults(props);
+      // default_values の type は string enum だが、Discord はこの JSON をそのまま受け取るので、
+      // 文字列の値が一致していれば問題ない。type ごとの項目の組み合わせは呼び出し側で決めている
+      return labeled(context, node, {
+        type,
         custom_id: props.name,
         placeholder: props.placeholder,
         min_values: props.minValues,
         max_values: props.maxValues,
         required: props.required,
-      };
-      // default_values の type は string enum だが、実体を import しないよう同じ文字列を使う。
-      // Discord はこの JSON をそのまま受け取るので、値が一致していれば問題ない
-      const defaults = props.defaultValue?.map((id) => ({ id, type: defaultType }));
-      return labeled(context, node, {
-        type,
-        ...base,
-        default_values: defaults,
+        default_values: defaultValues === undefined ? undefined : [...defaultValues],
+        ...extra(props),
       } as APIComponentInLabel);
     },
   });
 
-export const UserSelectField = createAutoSelectField("UserSelect", 5, "user");
-export const RoleSelectField = createAutoSelectField("RoleSelect", 6, "role");
-export const MentionableSelectField = createAutoSelectField("MentionableSelect", 7, "user");
-export const ChannelSelectField = createAutoSelectField("ChannelSelect", 8, "channel");
+/**
+ * ID の配列を、指定した種類の default_values にする。
+ */
+const idsAs =
+  (type: DefaultValue["type"]) =>
+  (props: { readonly defaultValue?: readonly string[] }): readonly DefaultValue[] | undefined =>
+    props.defaultValue?.map((id) => ({ id, type }));
+
+export const UserSelectField = createAutoSelectField<AutoSelectFieldProps>(
+  "UserSelect",
+  5,
+  idsAs("user"),
+);
+export const RoleSelectField = createAutoSelectField<AutoSelectFieldProps>(
+  "RoleSelect",
+  6,
+  idsAs("role"),
+);
+export const MentionableSelectField = createAutoSelectField<MentionableSelectFieldProps>(
+  "MentionableSelect",
+  7,
+  (props) => props.defaultValue,
+);
+export const ChannelSelectField = createAutoSelectField<ChannelSelectFieldProps>(
+  "ChannelSelect",
+  8,
+  idsAs("channel"),
+  (props) => ({
+    channel_types: props.channelTypes === undefined ? undefined : [...props.channelTypes],
+  }),
+);
 
 /**
  * ファイルのアップロード欄。

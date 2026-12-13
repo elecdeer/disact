@@ -180,10 +180,12 @@ export {
 } from "./runtime/command.ts";
 export type { ReplyFunction } from "./runtime/router.ts";
 export {
+  type ChannelSelectFieldProps,
   type CheckboxFieldProps,
   type CheckboxGroupFieldProps,
   type FieldBaseProps,
   type FileUploadFieldProps,
+  type MentionableSelectFieldProps,
   Modal,
   type ModalProps,
   type RadioGroupFieldProps,
