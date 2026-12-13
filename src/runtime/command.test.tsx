@@ -1,7 +1,7 @@
 import type { APIModalInteractionResponseCallbackData } from "discord-api-types/v10";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createGatewayHandler } from "../gateway/handler.ts";
-import { defineModal, Modal, TextDisplay, useInteraction } from "../index.ts";
+import { defineModal, Modal, TextDisplay, TextInputField, useInteraction } from "../index.ts";
 import {
   createCommandInteraction,
   createMockRest,
@@ -14,14 +14,11 @@ import type { InteractionResponse, MessageData } from "./message-body.ts";
 import type { InteractionRouterOptions } from "./router.ts";
 import { defineView } from "./view.ts";
 
-const Feedback = defineModal<{ topic: string }, { body: string }>(
-  "feedback",
-  (props, { TextInput }) => (
-    <Modal title={`${props.topic} への感想`}>
-      <TextInput name="body" label="本文" />
-    </Modal>
-  ),
-);
+const Feedback = defineModal<{ topic: string }, { body: string }>("feedback", (props, fields) => (
+  <Modal title={`${props.topic} への感想`}>
+    <TextInputField field={fields.body} label="本文" />
+  </Modal>
+));
 
 const Thanks = defineView("thanks", (props: { topic: string; body: string }) => {
   const { user } = useInteraction();

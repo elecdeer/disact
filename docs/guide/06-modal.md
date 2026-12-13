@@ -4,7 +4,7 @@ modal（入力フォームのダイアログ）は、`defineModal` で中身を�
 
 ## `defineModal`
 
-`defineModal` の型引数は、`open` に渡す props の型と、submit された値の型です。描画関数の第 2 引数に、値の型に結びついた入力欄のコンポーネントが渡されます。
+`defineModal` の型引数は、`open` に渡す props の型と、submit された値の型です。描画関数の第 2 引数 `fields` は、値の型のキーごとの入力欄の参照です。入力欄のコンポーネント（`TextInputField` など）を import し、`field` に参照を渡します。
 
 ```tsx
 /** submit された値の型。省略できる入力欄は undefined を含める */
@@ -14,37 +14,77 @@ interface FeedbackValues {
   readonly anonymous: boolean;
 }
 
+/** 値の型が string | undefined の欄なら、どの modal の欄でも受け取れる */
+const CommentField = ({ field }: { readonly field: FieldRef<string | undefined> }) => (
+  <TextInputField field={field} label="コメント" style="paragraph" required={false} />
+);
+// ...
 /** open に渡す props の型が第 1 型引数、submit された値の型が第 2 型引数 */
 const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
   "feedback",
-  (props, { TextInput, RadioGroup, Checkbox }) => (
+  (props, fields) => (
     <Modal title={`${props.topic} の感想`}>
-      <RadioGroup name="rating" label="評価">
+      <RadioGroupField field={fields.rating} label="評価">
         <Option value="good">よかった</Option>
         <Option value="bad">いまひとつ</Option>
-      </RadioGroup>
-      <TextInput name="comment" label="コメント" style="paragraph" required={false} />
-      <Checkbox name="anonymous" label="匿名で送る" />
+      </RadioGroupField>
+      <CommentField field={fields.comment} />
+      <CheckboxField field={fields.anonymous} label="匿名で送る" />
     </Modal>
   ),
 );
 ```
 
-入力欄の `name` は値の型のキーで、値の型に合わない入力欄を置くと型エラーになります。値の型が `undefined` を含む入力欄には `required={false}` が必要で、含まない入力欄には付けられません。入力欄の置き忘れは型で検出できないので、`createDisact({ dev: true })` にすると、置いていない入力欄の値を読んだときにエラーにします。
+`fields` から読めるのは値の型のキーだけで、値の型に合わない入力欄に参照を渡すと型エラーになります。値の型が `undefined` を含む欄に入力欄を置くときは `required={false}` が必要で、含まない欄では `false` にできません。入力欄の置き忘れは型で検出できないので、`createDisact({ dev: true })` にすると、置いていない入力欄の値を読んだときにエラーにします。
 
-| 入力欄                                                           | 値の型                                       |
-| ---------------------------------------------------------------- | -------------------------------------------- |
-| `TextInput`                                                      | `string`                                     |
-| `RadioGroup`                                                     | `string`（`Option` を 2〜10 個）             |
-| `Checkbox`                                                       | `boolean`                                    |
-| `CheckboxGroup`                                                  | `readonly string[]`（`Option` を 1〜10 個）  |
-| `StringSelect`                                                   | `readonly string[]`（`Option` を置く）       |
-| `UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` | 解決済みのユーザー・ロール・チャンネルの配列 |
-| `FileUpload`                                                     | `readonly APIAttachment[]`                   |
+| 入力欄                                                                               | 値の型                                       |
+| ------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `TextInputField`                                                                     | `string`                                     |
+| `RadioGroupField`                                                                    | `string`（`Option` を 2〜10 個）             |
+| `CheckboxField`                                                                      | `boolean`                                    |
+| `CheckboxGroupField`                                                                 | `readonly string[]`（`Option` を 1〜10 個）  |
+| `StringSelectField`                                                                  | `readonly string[]`（`Option` を置く）       |
+| `UserSelectField`・`RoleSelectField`・`MentionableSelectField`・`ChannelSelectField` | 解決済みのユーザー・ロール・チャンネルの配列 |
+| `FileUploadField`                                                                    | `readonly APIAttachment[]`                   |
+
+入力欄の custom_id は、参照のキー（`fields.comment` なら `"comment"`）です。メッセージの `StringSelect` などとは別のコンポーネントで、選択中の値は `value` ではなく、開いたときの初期値の `defaultValue` で指定します。`MentionableSelectField` の初期値は `{ id, type: "user" | "role" }` の配列です。
 
 入力欄は `label` と `description` を持ち、Discord の Label で包んで出力します。`<Modal>` の子には、入力欄のほかに `TextDisplay` も置けます。
 
 Discord の modal には、クライアントが「送信」と「キャンセル」を自動で付けます。キャンセルは Bot に通知されません。
+
+### 入力欄を部品にする
+
+入力欄の参照の型は `FieldRef<値の型>` です。部品は参照だけを受け取れば、値の型が合うどの modal の欄にも置けます。上の `CommentField` がその例です。`FieldRef<string>` を受け取る部品（必須の入力欄を置く部品）には、値の型が `string | undefined` の欄も渡せます。必須の入力欄が返す値は、`string | undefined` に収まるためです。逆に、`FieldRef<string | undefined>` を受け取る部品に、値の型が `string` の欄は渡せません。
+
+複数の欄をまとめた部品は、`FieldRefs<値の型>` を受け取ります。modal の `fields` をそのまま渡せば、部品が必要とするキーと値の型が揃っているかを型で確かめます。
+
+```tsx
+/** 値の型に start と end があれば、どの modal の fields も受け取れる */
+export const PeriodFields = ({
+  fields,
+}: {
+  readonly fields: FieldRefs<{ start: string; end: string | undefined }>;
+}) => (
+  <>
+    <TextInputField field={fields.start} label="開始日" placeholder="2026-01-01" />
+    <TextInputField field={fields.end} label="終了日" required={false} />
+  </>
+);
+// ...
+/** 複数の欄をまとめた部品には、fields をそのまま渡す */
+export const VacationModal = defineModal<
+  Record<string, never>,
+  { start: string; end: string | undefined; reason: string | undefined }
+>("vacation", (_, fields) => (
+  <Modal title="休暇の申請">
+    <PeriodFields fields={fields} />
+    <CommentField field={fields.reason} />
+  </Modal>
+));
+```
+
+`fields` は、読まれたキーの参照をその場で作るオブジェクトです。`Object.keys(fields)` や `{ ...fields }` では参照を列挙できないので、部品にはそのまま渡してください。
 
 ### 値を検証する
 
@@ -55,9 +95,9 @@ Discord の modal には、クライアントが「送信」と「キャンセ�
 ```tsx
 const Rename = defineModal<{ itemId: string }, { name: string }>(
   "rename",
-  (_, { TextInput }) => (
+  (_, fields) => (
     <Modal title="名前を変更">
-      <TextInput name="name" label="新しい名前" />
+      <TextInputField field={fields.name} label="新しい名前" />
     </Modal>
   ),
   { schema: z.object({ name: z.string().trim().min(1, "名前を入力してください") }) },

@@ -3,7 +3,7 @@ import { DisactError } from "../core/errors.ts";
 import type { JsonValue } from "../core/json.ts";
 import { renderToTree } from "../core/renderer.ts";
 import { serializeModal } from "../core/serialize.ts";
-import { fieldsFor, type ModalDefinition } from "../modal/define-modal.ts";
+import { type ModalDefinition, renderModal } from "../modal/define-modal.ts";
 import { ModalRejection } from "../modal/registry.ts";
 import { encodeCommandModalCustomId } from "./custom-id.ts";
 import type { InteractionResponse } from "./message-body.ts";
@@ -89,9 +89,7 @@ export const defineCommand = <P extends object, V>(
               [],
             );
           }
-          const serialized = serializeModal(
-            await renderToTree(await modal.render(props, fieldsFor<V>())),
-          );
+          const serialized = serializeModal(await renderToTree(await renderModal(modal, props)));
           return { type: 9, data: { custom_id: customId, ...serialized } };
         },
       }),

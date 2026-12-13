@@ -1,7 +1,7 @@
 import type { HandlerResult } from "../core/components/types.ts";
 import { useContext, useId, useState } from "../core/hooks.ts";
 import type { JsonValue } from "../core/json.ts";
-import { fieldsFor, type ModalDefinition } from "./define-modal.ts";
+import { type ModalDefinition, renderModal } from "./define-modal.ts";
 import { RuntimeContext } from "../runtime/interaction.ts";
 import type { ModalSubmitContext } from "./registry.ts";
 
@@ -33,7 +33,7 @@ export const useModal = <P extends object, V>(
     pending,
     // 以下の型アサーションは、保存した props が open(props: P) で渡したもの（defineModal で JSON に限定済み）であることと、
     // values が modal の入力欄（Values のキーに型で結びついたもの）から作られたものであることに基づく
-    render: (props) => modal.render(props as P, fieldsFor<V>()),
+    render: (props) => renderModal(modal, props as P),
     submit: async (values, props, context) => {
       let parsed: V;
       if (modal.schema === undefined) {

@@ -1,6 +1,7 @@
+import { ActionRow, Button, defineView, TextDisplay, useModal, useState } from "disact";
 import { renderCommand, renderView, TEST_USER } from "disact/testing";
 import { describe, expect, test } from "vite-plus/test";
-import { Feedback, FeedbackReceipt, feedbackCommand } from "./modal.tsx";
+import { Feedback, FeedbackReceipt, feedbackCommand, VacationModal } from "./modal.tsx";
 
 describe("Feedback", () => {
   test("modal で入力した値で state を更新する", async () => {
@@ -43,6 +44,42 @@ describe("feedbackCommand", () => {
     expect({ title, texts: screen.texts() }).toStrictEqual({
       title: "全般 の感想",
       texts: ["匿名: 全般 は good"],
+    });
+  });
+});
+
+describe("VacationModal", () => {
+  const Vacation = defineView("vacation-view", () => {
+    const [result, setResult] = useState("未申請");
+    const vacation = useModal(VacationModal, {
+      onSubmit: (values) => setResult(`${values.start}〜${values.end ?? "未定"}`),
+    });
+    return (
+      <>
+        <TextDisplay>{result}</TextDisplay>
+        <ActionRow>
+          <Button onClick={() => vacation.open({})}>申請する</Button>
+        </ActionRow>
+      </>
+    );
+  });
+
+  test("部品で置いた入力欄も、modal の値のキーで受け取る", async () => {
+    const { screen, user } = await renderView(Vacation, {});
+
+    await user.click("申請する");
+    const fields = screen.modal?.components.map((c) =>
+      c.type === 18 ? [c.label, c.component.custom_id] : c,
+    );
+    await user.submitModal({ start: "2026-12-24", end: undefined, reason: undefined });
+
+    expect({ fields, texts: screen.texts() }).toStrictEqual({
+      fields: [
+        ["開始日", "start"],
+        ["終了日", "end"],
+        ["コメント", "reason"],
+      ],
+      texts: ["2026-12-24〜未定"],
     });
   });
 });

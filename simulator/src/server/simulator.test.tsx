@@ -15,6 +15,7 @@ import {
   Modal,
   Suspense,
   TextDisplay,
+  TextInputField,
   useModal,
   useState,
   type ViewDefinition,
@@ -307,14 +308,11 @@ describe("シミュレータと disact の Bot", () => {
   });
 
   test("modal を開いて送信すると、元のメッセージが更新される", async () => {
-    const Rename = defineModal<Record<string, never>, { name: string }>(
-      "rename",
-      (_, { TextInput }) => (
-        <Modal title="名前を変更">
-          <TextInput name="name" label="新しい名前" />
-        </Modal>
-      ),
-    );
+    const Rename = defineModal<Record<string, never>, { name: string }>("rename", (_, fields) => (
+      <Modal title="名前を変更">
+        <TextInputField field={fields.name} label="新しい名前" />
+      </Modal>
+    ));
     const Item = defineView("item", () => {
       const [name, setName] = useState("りんご");
       const rename = useModal(Rename, { onSubmit: (values) => setName(values.name) });
@@ -806,7 +804,7 @@ describe("応答を待っている間", () => {
   test("modal は送信してから Bot の応答が返るまで、送信中として開いたままにする", async () => {
     const Rename = defineModal<Record<string, never>, { name: string }>("rename", (_, fields) => (
       <Modal title="名前を変更">
-        <fields.TextInput name="name" label="名前" />
+        <TextInputField field={fields.name} label="名前" />
       </Modal>
     ));
     const Form = defineView("form", () => {
