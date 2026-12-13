@@ -19,7 +19,7 @@ const run = async (name: string): Promise<InteractionResponse | undefined> => {
     },
   });
   const app = createDisact({ views: [Counter], rest: { fetch: rest.fetch } });
-  const gateway = createGatewayHandler(app, { rest: { fetch: rest.fetch }, commands });
+  const gateway = createGatewayHandler(app, { commands });
   await gateway.handle(createCommandInteraction({ name, token: "token" }));
   return response;
 };

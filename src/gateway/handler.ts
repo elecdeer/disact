@@ -42,6 +42,7 @@ export const createGatewayHandler = (
   const onError = options.onError ?? ((error: unknown) => console.error(error));
   const tasks = createBackgroundTasks(onError);
   const route = createInteractionRouter(app, options);
+  const { rest } = app._settings;
 
   /**
    * 最初の応答を作って callback エンドポイントに送る。
@@ -55,7 +56,7 @@ export const createGatewayHandler = (
         acknowledged: acknowledged.promise,
       });
       if (response === undefined) return "unhandled";
-      await sendInteractionCallback(interaction, response, options.rest);
+      await sendInteractionCallback(interaction, response, rest);
       return "responded";
     } catch (error) {
       onError(error);

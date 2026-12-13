@@ -65,7 +65,6 @@ const setup = (commands: Readonly<Record<string, ViewDefinition<object>>>) => {
   const app = createDisact({ views: Object.values(commands), rest });
   const handler = createInteractionHandler(app, {
     publicKey: publicKeyHex,
-    rest,
     commands: Object.fromEntries(
       Object.entries(commands).map(([name, view]) => [
         name,

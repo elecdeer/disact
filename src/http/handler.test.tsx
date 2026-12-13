@@ -108,15 +108,18 @@ const textsOf = (data: unknown): string[] =>
 /**
  * handler を作る。
  */
-const setup = (signer: Signer, overrides: Partial<InteractionHandlerOptions> = {}) => {
+const setup = (
+  signer: Signer,
+  overrides: Partial<InteractionHandlerOptions> = {},
+  disactOptions: { readonly deferAfterMs?: number } = {},
+) => {
   const fetch = vi.fn(
     async (_input: string | URL | Request, _init?: RequestInit) =>
       new Response(null, { status: 204 }),
   );
-  const app = createDisact({ views: [Hello], rest: { fetch } });
+  const app = createDisact({ views: [Hello], rest: { fetch }, ...disactOptions });
   const handler = createInteractionHandler(app, {
     publicKey: signer.publicKeyHex,
-    rest: { fetch },
     commands: { hello: (_, { reply }) => reply(Hello, { name: "world" }) },
     ...overrides,
   });
@@ -201,18 +204,21 @@ describe("createInteractionHandler", () => {
   test("コマンドの処理が遅ければ先に defer し、結果を元のメッセージの編集で送る", async () => {
     const signer = await createSigner();
     const gate = Promise.withResolvers<void>();
-    const { handler, fetch } = setup(signer, {
-      deferAfterMs: 10,
-      commands: {
-        hello: {
-          ephemeral: true,
-          handle: async (_, { reply }) => {
-            await gate.promise;
-            return reply(Hello, { name: "late" });
+    const { handler, fetch } = setup(
+      signer,
+      {
+        commands: {
+          hello: {
+            ephemeral: true,
+            handle: async (_, { reply }) => {
+              await gate.promise;
+              return reply(Hello, { name: "late" });
+            },
           },
         },
       },
-    });
+      { deferAfterMs: 10 },
+    );
     const tasks = createBackgroundTasks();
 
     const response = await readResponse(
@@ -248,7 +254,6 @@ describe("createInteractionHandler", () => {
     const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch }, dev: true });
     const handler = createInteractionHandler(app, {
       publicKey: signer.publicKeyHex,
-      rest: { fetch: rest.fetch },
       commands: { hello: (_, { reply }) => reply(Attached, { text: "hello" }) },
     });
 
@@ -281,11 +286,9 @@ describe("createInteractionHandler", () => {
       getOriginal: () => ({}),
     });
     const gate = Promise.withResolvers<void>();
-    const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch } });
+    const app = createDisact({ views: [Attached], rest: { fetch: rest.fetch }, deferAfterMs: 10 });
     const handler = createInteractionHandler(app, {
       publicKey: signer.publicKeyHex,
-      rest: { fetch: rest.fetch },
-      deferAfterMs: 10,
       commands: {
         hello: async (_, { reply }) => {
           await gate.promise;
@@ -399,7 +402,6 @@ describe("初回の描画が Discord の応答期限（3 秒）を超える場�
     const started = Promise.withResolvers<void>();
     const handler = createInteractionHandler(app, {
       publicKey: signer.publicKeyHex,
-      rest: { fetch },
       commands: {
         slow: async (interaction, context) => {
           started.resolve();
@@ -520,11 +522,9 @@ describe("コマンドの返信が Discord に反映される前の差し替え"
       return new Response(null, { status: 204 });
     });
     const gate = Promise.withResolvers<void>();
-    const app = createDisact({ views: [Report], rest: { fetch } });
+    const app = createDisact({ views: [Report], rest: { fetch }, deferAfterMs: 10 });
     const handler = createInteractionHandler(app, {
       publicKey: signer.publicKeyHex,
-      rest: { fetch },
-      deferAfterMs: 10,
       commands: {
         report: async (_, { reply }) => {
           await gate.promise;
