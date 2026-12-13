@@ -157,6 +157,8 @@ export interface Disact {
 export interface DisactSettings {
   readonly rest: DiscordRestOptions | undefined;
   readonly deferAfterMs: number;
+  readonly dev: boolean;
+  readonly messages: SystemMessages;
 }
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
@@ -636,6 +638,8 @@ export const createDisact = (options: DisactOptions): Disact => {
     _settings: {
       rest: options.rest,
       deferAfterMs: options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
+      dev: options.dev === true,
+      messages,
     },
   };
   return app;

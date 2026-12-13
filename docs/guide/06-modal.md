@@ -1,6 +1,6 @@
 # modal
 
-modal（入力フォームのダイアログ）は、`defineModal` で中身を定義し、view の中で `useModal` を使って開きます。submit された値は `useModal` の `onSubmit` で受け取り、view の state を更新できます。
+modal（入力フォームのダイアログ）は、`defineModal` で中身を定義し、view の中で `useModal` を使って開きます（スラッシュコマンドから開くときは `defineCommand` を使います）。submit された値は `useModal` の `onSubmit` で受け取り、view の state を更新できます。
 
 ## `defineModal`
 
@@ -98,4 +98,27 @@ export const Feedback = defineView("feedback-view", (props: { topic: string }) =
 
 modal の custom_id には、view の state と同じ形（埋め込みか store の参照）で view の情報を入れます。そのため、submit が届いた時点の state で view を復元し、`onSubmit` を実行できます。
 
-現在のところ、modal は view の中からだけ開けます。スラッシュコマンドへの応答として modal を直接開く機能はありません。
+## コマンドから開く
+
+スラッシュコマンドへの応答として modal を開くには、`defineCommand` でコマンドを定義します。`modal` に開く modal、`handle` にコマンドの handler、`onSubmit` に submit を受け取る処理を書き、`commands` に渡します。
+
+```tsx
+/** /feedback コマンドで modal を開き、submit されたら返信する */
+export const feedbackCommand = defineCommand({
+  modal: FeedbackModal,
+  // modal の props は custom_id に入るので、小さな値にする
+  handle: (_, { openModal, options }) => openModal({ topic: options.string("topic") ?? "全般" }),
+  onSubmit: (values, props, { reply, reject, user }) => {
+    if (values.rating === "bad" && values.comment === undefined) {
+      return reject("「いまひとつ」の場合はコメントを書いてください");
+    }
+    const name = values.anonymous ? "匿名" : user.username;
+    return reply(FeedbackReceipt, { text: `${name}: ${props.topic} は ${values.rating}` });
+  },
+});
+```
+
+- `handle` の第 2 引数の `openModal(props)` が、modal を開く応答を返します。コマンドの最初の応答でしか開けないので、処理が遅れて自動で defer した後に返すとエラーになります
+- コマンドには view の state が無いので、`openModal` に渡した props は modal の custom_id に入れます。custom_id は 100 文字までなので、props は小さな値にしてください（収まらなければエラー）
+- `onSubmit` は、submit された値と `openModal` に渡した props を受け取り、最初の応答を返します。第 3 引数の `reply` で view を描画して返信し、`reject(message)` で理由を本人にだけ返します。処理が遅ければ、コマンドと同じく自動で defer します
+- 1 つのコマンドで開ける modal は 1 つです。`commands: { feedback: feedbackCommand }` のように、ほかのコマンドと同じく名前を付けて渡します
