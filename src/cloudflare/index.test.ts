@@ -1,8 +1,13 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:workers";
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { createExecutionContext, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, test } from "vitest";
-import { createDurableObjectStateStore, type DisactStateObject } from "./index.ts";
+import { createDisact } from "../runtime/app.ts";
+import {
+  createDurableObjectStateStore,
+  createWorkerHandler,
+  type DisactStateObject,
+} from "./index.ts";
 
 declare global {
   namespace Cloudflare {
@@ -65,5 +70,78 @@ describe("createDurableObjectStateStore", () => {
       ran: true,
       loaded: undefined,
     });
+  });
+});
+
+/**
+ * テスト用の Ed25519 の鍵を作り、署名つきの PING のリクエストを作れるようにする。
+ */
+const createSigner = async () => {
+  const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  if (!("privateKey" in keys)) throw new TypeError("鍵ペアを作れませんでした");
+  const exported = await crypto.subtle.exportKey("raw", keys.publicKey);
+  if (!(exported instanceof ArrayBuffer)) throw new TypeError("公開鍵を書き出せませんでした");
+  const raw = new Uint8Array(exported);
+  return {
+    publicKeyHex: [...raw].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+    ping: async (): Promise<Request> => {
+      const body = JSON.stringify({ type: 1 });
+      const timestamp = "1700000000";
+      const signature = new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          keys.privateKey,
+          new TextEncoder().encode(timestamp + body),
+        ),
+      );
+      return new Request("https://bot.example.com/interactions", {
+        method: "POST",
+        headers: {
+          "x-signature-ed25519": [...signature]
+            .map((byte) => byte.toString(16).padStart(2, "0"))
+            .join(""),
+          "x-signature-timestamp": timestamp,
+        },
+        body,
+      });
+    },
+  };
+};
+
+describe("createWorkerHandler", () => {
+  test("env から公開鍵を読んで、署名を検証する", async () => {
+    const signer = await createSigner();
+    const worker = createWorkerHandler<{ readonly KEY: string }>(createDisact({ views: [] }), {
+      publicKey: (workerEnv) => workerEnv.KEY,
+    });
+
+    const response = await worker.fetch(
+      await signer.ping(),
+      { KEY: signer.publicKeyHex },
+      createExecutionContext(),
+    );
+
+    expect({ status: response.status, body: await response.json() }).toStrictEqual({
+      status: 200,
+      body: { type: 1 },
+    });
+  });
+
+  test("app に関数を渡すと、同じ env では作った app を使い回す", async () => {
+    const signer = await createSigner();
+    const workerEnv = { KEY: signer.publicKeyHex };
+    let created = 0;
+    const worker = createWorkerHandler<{ readonly KEY: string }>(
+      () => {
+        created += 1;
+        return createDisact({ views: [] });
+      },
+      { publicKey: (e) => e.KEY },
+    );
+
+    await worker.fetch(await signer.ping(), workerEnv, createExecutionContext());
+    await worker.fetch(await signer.ping(), workerEnv, createExecutionContext());
+
+    expect(created).toBe(1);
   });
 });
