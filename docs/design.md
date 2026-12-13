@@ -108,6 +108,9 @@ custom_id → instanceId / path / event を取り出す
 
 - view ごとに `access: "invoker" | "anyone" | (interaction) => boolean` を指定できる。**既定は `"invoker"`**。権限のない人が操作したら ephemeral で拒否を返す
 - select は**制御コンポーネント**にする（`value` と `onSelect`）。`value` を省略した場合は、ライブラリが内部の state で直前の選択を保持する
+  - 公開する `StringSelect` などは host 要素を包む関数コンポーネントにし、その `useState` に選択を保存する。host 要素は state を持てず、描画し直すと選択が消えるため
+  - `value` を渡したときも hook は呼ぶが、初期値のままなので保存されず custom_id は長くならない。包む分だけ path が 1 段深くなる（エラーの位置は `StringSelect[0] > StringSelect[0]` のように出る）
+  - 保存する値は文字列の配列にする（UserSelect などは ID、MentionableSelect は `user:<id>` / `role:<id>`）。解決済みのオブジェクトを保存すると custom_id に収まらないため
 - handler の引数 `e` に、操作したユーザー・メンバー・guild・locale などを入れる。描画中は `useInteraction()` で同じ情報を取得できる。UserSelect などの値は解決済みのオブジェクトで渡す
 - instance ID は初回の描画時に短いランダム ID を生成する（初回応答の時点ではメッセージ ID が無いため）。custom_id、store のキー、DO の `idFromName` に使う
 - handler で例外が出た場合は ephemeral で汎用のエラーを返し、`onError` に渡す。state は保存しない

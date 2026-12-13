@@ -1,0 +1,101 @@
+# modal
+
+modal（入力フォームのダイアログ）は、`defineModal` で中身を定義し、view の中で `useModal` を使って開きます。submit された値は `useModal` の `onSubmit` で受け取り、view の state を更新できます。
+
+## `defineModal`
+
+`defineModal` の型引数は、`open` に渡す props の型と、submit された値の型です。描画関数の第 2 引数に、値の型に結びついた入力欄のコンポーネントが渡されます。
+
+```tsx
+/** submit された値の型。省略できる入力欄は undefined を含める */
+interface FeedbackValues {
+  readonly rating: string;
+  readonly comment: string | undefined;
+  readonly anonymous: boolean;
+}
+
+/** open に渡す props の型が第 1 型引数、submit された値の型が第 2 型引数 */
+const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
+  "feedback",
+  (props, { TextInput, RadioGroup, Checkbox }) => (
+    <Modal title={`${props.topic} の感想`}>
+      <RadioGroup name="rating" label="評価">
+        <Option value="good">よかった</Option>
+        <Option value="bad">いまひとつ</Option>
+      </RadioGroup>
+      <TextInput name="comment" label="コメント" style="paragraph" required={false} />
+      <Checkbox name="anonymous" label="匿名で送る" />
+    </Modal>
+  ),
+);
+```
+
+入力欄の `name` は値の型のキーで、値の型に合わない入力欄を置くと型エラーになります。値の型が `undefined` を含む入力欄には `required={false}` が必要で、含まない入力欄には付けられません。入力欄の置き忘れは型で検出できないので、`createDisact({ dev: true })` にすると、置いていない入力欄の値を読んだときにエラーにします。
+
+| 入力欄                                                           | 値の型                                       |
+| ---------------------------------------------------------------- | -------------------------------------------- |
+| `TextInput`                                                      | `string`                                     |
+| `RadioGroup`                                                     | `string`（`Option` を 2〜10 個）             |
+| `Checkbox`                                                       | `boolean`                                    |
+| `CheckboxGroup`                                                  | `readonly string[]`（`Option` を 1〜10 個）  |
+| `StringSelect`                                                   | `readonly string[]`（`Option` を置く）       |
+| `UserSelect`・`RoleSelect`・`MentionableSelect`・`ChannelSelect` | 解決済みのユーザー・ロール・チャンネルの配列 |
+| `FileUpload`                                                     | `readonly APIAttachment[]`                   |
+
+入力欄は `label` と `description` を持ち、Discord の Label で包んで出力します。`<Modal>` の子には、入力欄のほかに `TextDisplay` も置けます。
+
+Discord の modal には、クライアントが「送信」と「キャンセル」を自動で付けます。キャンセルは Bot に通知されません。
+
+### 値を検証する
+
+`defineModal` の第 3 引数の `schema` に、[Standard Schema](https://standardschema.dev/) に対応したスキーマ（zod・valibot など）を渡すと、submit された値を検証してから `onSubmit` に渡します。検証に失敗したら、エラーのメッセージを本人にだけ返します。値の型は、スキーマの出力の型になります。
+
+<!-- unchecked -->
+
+```tsx
+const Rename = defineModal<{ itemId: string }, { name: string }>(
+  "rename",
+  (_, { TextInput }) => (
+    <Modal title="名前を変更">
+      <TextInput name="name" label="新しい名前" />
+    </Modal>
+  ),
+  { schema: z.object({ name: z.string().trim().min(1, "名前を入力してください") }) },
+);
+```
+
+## `useModal`
+
+```tsx
+export const Feedback = defineView("feedback-view", (props: { topic: string }) => {
+  const [result, setResult] = useState<string | null>(null);
+  const feedback = useModal(FeedbackModal, {
+    onSubmit: (values, modalProps, { reject, user }) => {
+      if (values.rating === "bad" && values.comment === undefined) {
+        // 理由を本人にだけ表示し、state は変えない
+        return reject("「いまひとつ」の場合はコメントを書いてください");
+      }
+      const name = values.anonymous ? "匿名" : user.username;
+      setResult(`${name}: ${modalProps.topic} は ${values.rating}`);
+    },
+  });
+  return (
+    <>
+      <TextDisplay>{result ?? "まだ感想はありません"}</TextDisplay>
+      <ActionRow>
+        {/* open は handler の中で、最初の応答より前に呼ぶ */}
+        <Button onClick={() => feedback.open({ topic: props.topic })}>感想を送る</Button>
+      </ActionRow>
+    </>
+  );
+});
+```
+
+- `open(props)` は、ボタンなどの handler の中で、最初の応答より前に呼びます。`flush` の後や、処理が遅れて自動で defer した後に呼ぶとエラーになります。Discord は modal を最初の応答としてしか開けないためです
+- `open` に渡した props は、submit まで view の state として保存し、`onSubmit` の第 2 引数で受け取れます。そのため props は JSON として保存できる値に限ります
+- `onSubmit` の第 3 引数には、submit したユーザー（`user`）、interaction、`reject` が入っています。`reject(message)` は理由を本人にだけ返し、state を変えません
+- `onSubmit` で state を変えると、メッセージを描画し直して更新します。`open` と同じ handler で変えた state も保存しますが、modal で応答するので、表示は submit まで変わりません
+
+modal の custom_id には、view の state と同じ形（埋め込みか store の参照）で view の情報を入れます。そのため、submit が届いた時点の state で view を復元し、`onSubmit` を実行できます。
+
+現在のところ、modal は view の中からだけ開けます。スラッシュコマンドへの応答として modal を直接開く機能はありません。

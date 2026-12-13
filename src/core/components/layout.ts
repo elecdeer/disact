@@ -9,11 +9,11 @@ import { createHost } from "../host.ts";
 import { File, MediaGallery, Separator, TextDisplay, Thumbnail } from "./content.ts";
 import {
   Button,
-  ChannelSelect,
-  MentionableSelect,
-  RoleSelect,
-  StringSelect,
-  UserSelect,
+  ChannelSelectHost,
+  MentionableSelectHost,
+  RoleSelectHost,
+  StringSelectHost,
+  UserSelectHost,
 } from "./interactive.ts";
 import { Raw } from "./raw.ts";
 
@@ -37,7 +37,15 @@ export const ActionRow = createHost<
   serialize(node, context) {
     const components = context.children(
       node,
-      [Button, StringSelect, UserSelect, RoleSelect, MentionableSelect, ChannelSelect, Raw],
+      [
+        Button,
+        StringSelectHost,
+        UserSelectHost,
+        RoleSelectHost,
+        MentionableSelectHost,
+        ChannelSelectHost,
+        Raw,
+      ],
       { min: 1, max: MAX_BUTTONS_IN_ROW },
     );
     const hasSelect = components.some((component) => component.type !== 2);

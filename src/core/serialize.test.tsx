@@ -343,7 +343,7 @@ describe("serializeMessage", () => {
         components: [
           {
             type: 3,
-            custom_id: "0/0#select",
+            custom_id: "0/0/0#select",
             options: [
               {
                 label: "赤",
@@ -386,7 +386,7 @@ describe("serializeMessage", () => {
       [<StringSelect />, "子の要素は 1 個以上必要です（0 個）"],
     ])("不正な props はエラーにする: %#", async (select, message) => {
       await expect(toMessage(<ActionRow>{select}</ActionRow>)).rejects.toThrowError(
-        `ActionRow[0] > StringSelect[0]: ${message}`,
+        `ActionRow[0] > StringSelect[0] > StringSelect[0]: ${message}`,
       );
     });
   });
