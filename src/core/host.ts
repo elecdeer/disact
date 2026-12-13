@@ -118,15 +118,16 @@ export interface HostDefinition<P, Out> {
   markdown?(node: HostNode<P>, context: MarkdownContext): string;
 }
 
-declare const HOST_BRAND: unique symbol;
+// WeakMap で関数に紐づけると、disact が 2 重に読み込まれたときに片方の host をもう片方が host と認識できないので、
+// Symbol.for のキーで関数自身に持たせる
+const HOST_DEFINITION: unique symbol = Symbol.for("disact.host");
 
 /**
  * Discord の部品を表すコンポーネント。
  * JSX では通常のコンポーネントと同じように使えるが、レンダラーが直接扱う。
  */
 export type HostComponent<P, Out = unknown> = ((props: P) => DisactElement) & {
-  // 型だけの印。実体は hostDefinitions に保持する
-  readonly [HOST_BRAND]?: HostDefinition<P, Out>;
+  readonly [HOST_DEFINITION]: HostDefinition<P, Out>;
 };
 
 /** props の型を問わない host コンポーネント */
@@ -135,12 +136,10 @@ export type AnyHostComponent = HostComponent<never, unknown>;
 /** host コンポーネントのシリアライズ結果の型 */
 export type HostOutput<C> =
   C extends HostComponent<never, unknown>
-    ? NonNullable<C[typeof HOST_BRAND]> extends HostDefinition<never, infer Out>
+    ? C[typeof HOST_DEFINITION] extends HostDefinition<never, infer Out>
       ? Out
       : never
     : never;
-
-const hostDefinitions = new WeakMap<FunctionComponent<never>, HostDefinition<unknown, unknown>>();
 
 /**
  * host コンポーネントを定義する。
@@ -148,11 +147,18 @@ const hostDefinitions = new WeakMap<FunctionComponent<never>, HostDefinition<unk
 export const createHost = <P extends object, Out>(
   definition: HostDefinition<P, Out>,
 ): HostComponent<P, Out> => {
-  const component = (props: P): DisactElement => createElement(component, props, null);
-  Object.defineProperty(component, "name", { value: definition.name });
-  hostDefinitions.set(component, definition);
-  return component;
+  // Object.assign は render 自身に書き足して返すので、要素の type は返す関数と同じものになる
+  const render = (props: P): DisactElement => createElement(render, props, null);
+  Object.defineProperty(render, "name", { value: definition.name });
+  return Object.assign(render, { [HOST_DEFINITION]: definition });
 };
+
+/**
+ * コンポーネントが host かどうかを判定する。
+ */
+const isHostComponent = (type: FunctionComponent<never>): type is AnyHostComponent =>
+  // 値を HOST_DEFINITION のキーで持たせるのは createHost だけ
+  HOST_DEFINITION in type;
 
 /**
  * コンポーネントが host なら、その定義を返す。
@@ -160,5 +166,5 @@ export const createHost = <P extends object, Out>(
 export const getHostDefinition = (
   type: FunctionComponent<never>,
 ): HostDefinition<unknown, unknown> | undefined => {
-  return hostDefinitions.get(type);
+  return isHostComponent(type) ? type[HOST_DEFINITION] : undefined;
 };

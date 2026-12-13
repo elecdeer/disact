@@ -11,7 +11,8 @@ export interface SuspenseProps {
   readonly children?: DisactNode;
 }
 
-const suspenses = new WeakSet<FunctionComponent<never>>();
+// disact が 2 重に読み込まれても Suspense を見分けられるよう、WeakSet ではなく Symbol.for のキーで印を付ける
+const SUSPENSE: unique symbol = Symbol.for("disact.suspense");
 
 /**
  * 中身の描画（async コンポーネントのデータ取得など）が応答の期限に間に合わなければ、
@@ -19,9 +20,9 @@ const suspenses = new WeakSet<FunctionComponent<never>>();
  * 期限内に間に合えば fallback は表示しない。
  */
 export const Suspense = (props: SuspenseProps): DisactNode => props.children;
-suspenses.add(Suspense);
+Object.defineProperty(Suspense, SUSPENSE, { value: true });
 
 /**
  * コンポーネントが Suspense かどうかを判定する。
  */
-export const isSuspense = (type: FunctionComponent<never>): boolean => suspenses.has(type);
+export const isSuspense = (type: FunctionComponent<never>): boolean => SUSPENSE in type;

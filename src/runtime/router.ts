@@ -6,7 +6,13 @@ import type {
 import { parseModalValues, strictValues } from "../modal/values.ts";
 import { waitForAcknowledgement } from "./acknowledge.ts";
 import { type Disact, type DispatchOptions, SUSPENSE_MARGIN_MS } from "./app.ts";
-import { commandModalSubmit, isModalRejection, rejectModal } from "./command.ts";
+import {
+  type COMMAND_MODAL_SUBMIT,
+  type CommandModalSubmit,
+  commandModalSubmit,
+  isModalRejection,
+  rejectModal,
+} from "./command.ts";
 import { type CommandOptions, createCommandOptions } from "./command-options.ts";
 import { decodeCommandModalCustomId } from "./custom-id.ts";
 import type { InteractionResponse, MessageData } from "./message-body.ts";
@@ -42,6 +48,11 @@ export type CommandDefinition =
       readonly handle: CommandHandler;
       /** 処理が遅く先に応答する（defer）場合に、返信を本人だけに見せるか */
       readonly ephemeral?: boolean;
+      /**
+       * defineCommand で作った定義の、modal の submit の処理。disact の内部で使う
+       * @internal
+       */
+      readonly [COMMAND_MODAL_SUBMIT]?: CommandModalSubmit;
     };
 
 /**

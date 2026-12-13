@@ -196,7 +196,8 @@ export interface Context<T> {
   readonly Provider: FunctionComponent<{ readonly value: T; readonly children?: DisactNode }>;
 }
 
-const providers = new WeakMap<FunctionComponent<never>, object>();
+// disact が 2 重に読み込まれても Provider を見分けられるよう、WeakMap ではなく Symbol.for のキーで Provider 自身に持たせる
+const PROVIDER_CONTEXT: unique symbol = Symbol.for("disact.context");
 
 /**
  * Context を作る。
@@ -206,7 +207,7 @@ export const createContext = <T>(defaultValue: T): Context<T> => {
     props.children;
   Object.defineProperty(Provider, "name", { value: "Context.Provider" });
   const context: Context<T> = { defaultValue, Provider };
-  providers.set(Provider, context);
+  Object.defineProperty(Provider, PROVIDER_CONTEXT, { value: context });
   return context;
 };
 
@@ -214,7 +215,9 @@ export const createContext = <T>(defaultValue: T): Context<T> => {
  * コンポーネントが Context の Provider なら、その Context を返す。
  */
 export const getProviderContext = (type: FunctionComponent<never>): object | undefined => {
-  return providers.get(type);
+  if (!(PROVIDER_CONTEXT in type)) return undefined;
+  const context = type[PROVIDER_CONTEXT];
+  return typeof context === "object" && context !== null ? context : undefined;
 };
 
 /**

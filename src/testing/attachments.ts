@@ -3,18 +3,19 @@ import { type MessageData, toBlob } from "../runtime/message-body.ts";
 
 // テストでは、Discord が添付に振る id の代わりに、ファイルのオブジェクトごとに id を振る。
 // テスト用のメッセージ（interaction の message）とモックの REST で同じ id を使い、reuse で残した添付を引けるようにする
-const ids = new WeakMap<MessageFile, string>();
+// disact が 2 重に読み込まれても同じ id を読めるよう、WeakMap ではなく Symbol.for のキーでファイル自身に持たせる
+const ATTACHMENT_ID: unique symbol = Symbol.for("disact.testing.attachment-id");
 let count = 0n;
 
 /**
  * 添付ファイルの id を返す。初めてのファイルなら新しく振る。
  */
 export const attachmentIdOf = (file: MessageFile): string => {
-  const known = ids.get(file);
-  if (known !== undefined) return known;
+  if (ATTACHMENT_ID in file && typeof file[ATTACHMENT_ID] === "string") return file[ATTACHMENT_ID];
   count += 1n;
   const id = String(600000000000000000n + count);
-  ids.set(file, id);
+  // 列挙されないプロパティにして、ファイルの複製や比較に影響させない
+  Object.defineProperty(file, ATTACHMENT_ID, { value: id });
   return id;
 };
 
