@@ -195,10 +195,16 @@ custom_id → instanceId / path / event を取り出す
 
 - Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
 - `defineModal<Props, Values>(name, (props, fields) => <Modal title>…</Modal>, { schema })` で中身を JSX で書く
-  - 第 2 引数の型付きの入力欄（`TextInput` / `StringSelect` / `UserSelect` / `RoleSelect` / `MentionableSelect` / `ChannelSelect` / `FileUpload` / `RadioGroup` / `CheckboxGroup` / `Checkbox`）は、`name` が `Values` のキーに制約され、値の型と `required` も型チェックされる。`fieldsFor<Values>()` でも同じものを作れる
+  - 描画関数の第 2 引数は `Values` のキーごとの入力欄の参照（`FieldRefs<Values>`、各キーは `FieldRef<Values[K]>`）。入力欄（`TextInputField` / `StringSelectField` / `UserSelectField` / `RoleSelectField` / `MentionableSelectField` / `ChannelSelectField` / `FileUploadField` / `RadioGroupField` / `CheckboxGroupField` / `CheckboxField`）は普通に import し、`field={fields.comment}` で参照を渡す
+    - 入力欄を部品にするとき、部品は参照の型（`FieldRef<string | undefined>` や `FieldRefs<{ start: string }>`）だけを受け取ればよく、modal の値の型のジェネリクスを持たなくて済む。以前は入力欄のコンポーネント自体を `Values` に結びつけて第 2 引数で渡していたため、部品が `ModalFields<V>` のジェネリクスを持つ必要があった
+    - 入力欄は `<T extends 値の型の上限>` のジェネリクスで、参照から T を推論する。値の型に合わない参照は型エラーになり、T が undefined を含むなら `required={false}` を求め、含まないなら `false` を禁じる。参照は実行時に値の型を知らないので、`required` を参照から自動では決められない
+    - `FieldRef<T>` は T について反変（`in T`）。T は「この欄に置いた入力欄が返してよい値の型」なので、`FieldRef<string>` を受け取る部品（必須の入力欄）に `string | undefined` の欄を渡しても安全。共変にすると、任意の入力欄を `string` の欄に置けてしまう
+    - 参照は、読まれたキーを name にした `{ name }` を返す Proxy で作る。`Values` のキーは実行時に分からないため。thenable と誤認されないよう、`then` と `toJSON` は返さない
+    - 入れ子の参照（`fields.period.start`）は作らない。Discord の modal は入力欄が 5 個までで値も平らなので、まとめた部品は `FieldRefs<Sub>` を受け取る形で足りる
+    - メッセージの `StringSelect` などとは別のコンポーネントにする。メッセージ側は `value` と `onSelect` で選択を state に持つが、modal 側は開いたときの `defaultValue` と submit 時の値しかなく、props の意味が違う。置き場所（`<Modal>` か `<ActionRow>` か）も型では分からないので、1 つの部品の props の union にすると誤りを型で検出できない
   - 入力欄は `label` / `description` を自分で持ち、Discord の Label で包んで出力する（`<Label>` で包む書き方より短く、型も付けやすいため）
-  - 入力欄の置き忘れだけは型で検出できないため、開発時は Proxy で検出する。Standard Schema を渡した場合は submit 時に検証し、失敗したら reject する
-  - 入力欄の custom_id は `name` そのもの。submit 時に modal を描画し直す必要はない
+  - 入力欄の置き忘れだけは型で検出できないため、開発時は submit された値を Proxy で包み、置いていない入力欄の値を読んだらエラーにする。Standard Schema を渡した場合は submit 時に検証し、失敗したら reject する
+  - 入力欄の custom_id は参照のキーそのもの。submit 時に modal を描画し直す必要はない
 - 親の view では `useModal(Modal, { onSubmit: (values, props, { reject }) => … })` で受け取り、handler の中で `open(props)` する
   - open に渡した props は useModal の内部の state として保存する。modal の custom_id には view の state と同じ payload（埋め込みか store の参照）を入れ、submit 時に view を復元する
   - submit 時に useModal を見つけるため、hook の位置から ID を作る `useId` を使う

@@ -39,16 +39,16 @@ export interface ModalProps {
 
 // ---------------------------------------------------------------- fields
 
-/** 入力欄に共通の props。name が送信された値のキーになる */
-export interface FieldBaseProps<K extends string = string> {
-  readonly name: K;
+/** 入力欄の host に共通の props。name が送信された値のキー（custom_id）になる */
+export interface FieldBaseHostProps {
+  readonly name: string;
   /** 入力欄の見出し（最大 45 文字） */
   readonly label: string;
   /** 見出しの補足（最大 100 文字） */
   readonly description?: string;
 }
 
-export interface TextInputFieldProps<K extends string = string> extends FieldBaseProps<K> {
+export interface TextInputFieldHostProps extends FieldBaseHostProps {
   /** 省略時は "short"（1 行） */
   readonly style?: "short" | "paragraph";
   readonly minLength?: number;
@@ -59,7 +59,7 @@ export interface TextInputFieldProps<K extends string = string> extends FieldBas
   readonly required?: boolean;
 }
 
-interface SelectFieldBaseProps<K extends string> extends FieldBaseProps<K> {
+interface SelectFieldBaseProps extends FieldBaseHostProps {
   readonly placeholder?: string;
   readonly minValues?: number;
   readonly maxValues?: number;
@@ -67,35 +67,31 @@ interface SelectFieldBaseProps<K extends string> extends FieldBaseProps<K> {
   readonly required?: boolean;
 }
 
-export interface StringSelectFieldProps<K extends string = string> extends SelectFieldBaseProps<K> {
+export interface StringSelectFieldHostProps extends SelectFieldBaseProps {
   readonly defaultValue?: readonly string[];
   /** Option 要素 */
   readonly children?: DisactNode;
 }
 
 /** UserSelect と RoleSelect の props */
-export interface AutoSelectFieldProps<K extends string = string> extends SelectFieldBaseProps<K> {
+export interface AutoSelectFieldHostProps extends SelectFieldBaseProps {
   /** 選択済みにしておく ID */
   readonly defaultValue?: readonly string[];
 }
 
-export interface MentionableSelectFieldProps<
-  K extends string = string,
-> extends SelectFieldBaseProps<K> {
+export interface MentionableSelectFieldHostProps extends SelectFieldBaseProps {
   /** 選択済みにしておくユーザーまたはロール。ID だけではどちらか分からないため、種類も指定する */
   readonly defaultValue?: readonly { readonly id: string; readonly type: "user" | "role" }[];
 }
 
-export interface ChannelSelectFieldProps<
-  K extends string = string,
-> extends SelectFieldBaseProps<K> {
+export interface ChannelSelectFieldHostProps extends SelectFieldBaseProps {
   /** 選択済みにしておくチャンネル ID */
   readonly defaultValue?: readonly string[];
   /** 選択肢に含めるチャンネルの種類 */
   readonly channelTypes?: readonly ChannelType[];
 }
 
-export interface FileUploadFieldProps<K extends string = string> extends FieldBaseProps<K> {
+export interface FileUploadFieldHostProps extends FieldBaseHostProps {
   readonly minValues?: number;
   readonly maxValues?: number;
   /** 省略時は true */
@@ -104,7 +100,7 @@ export interface FileUploadFieldProps<K extends string = string> extends FieldBa
   readonly fileTypes?: readonly FileUploadType[];
 }
 
-export interface RadioGroupFieldProps<K extends string = string> extends FieldBaseProps<K> {
+export interface RadioGroupFieldHostProps extends FieldBaseHostProps {
   readonly defaultValue?: string;
   /** 省略時は true */
   readonly required?: boolean;
@@ -112,7 +108,7 @@ export interface RadioGroupFieldProps<K extends string = string> extends FieldBa
   readonly children?: DisactNode;
 }
 
-export interface CheckboxGroupFieldProps<K extends string = string> extends FieldBaseProps<K> {
+export interface CheckboxGroupFieldHostProps extends FieldBaseHostProps {
   readonly minValues?: number;
   readonly maxValues?: number;
   readonly defaultValue?: readonly string[];
@@ -122,7 +118,7 @@ export interface CheckboxGroupFieldProps<K extends string = string> extends Fiel
   readonly children?: DisactNode;
 }
 
-export interface CheckboxFieldProps<K extends string = string> extends FieldBaseProps<K> {
+export interface CheckboxFieldHostProps extends FieldBaseHostProps {
   readonly defaultValue?: boolean;
 }
 
@@ -131,7 +127,7 @@ export interface CheckboxFieldProps<K extends string = string> extends FieldBase
  */
 const labeled = (
   context: SerializeContext,
-  node: HostNode<FieldBaseProps>,
+  node: HostNode<FieldBaseHostProps>,
   component: APIComponentInLabel,
 ): APILabelComponent => {
   const { props } = node;
@@ -169,8 +165,8 @@ const checkValueRange = (
 /**
  * 1 行または複数行のテキスト入力欄。
  */
-export const TextInputField = createHost<TextInputFieldProps, APILabelComponent>({
-  name: "TextInput",
+export const TextInputFieldHost = createHost<TextInputFieldHostProps, APILabelComponent>({
+  name: "TextInputField",
   serialize(node, context) {
     const { props } = node;
     checkIntegerRange(context, node, "minLength", props.minLength, 0, MAX_TEXT_LENGTH);
@@ -193,8 +189,8 @@ export const TextInputField = createHost<TextInputFieldProps, APILabelComponent>
 /**
  * 選択肢から選ぶ入力欄。
  */
-export const StringSelectField = createHost<StringSelectFieldProps, APILabelComponent>({
-  name: "StringSelect",
+export const StringSelectFieldHost = createHost<StringSelectFieldHostProps, APILabelComponent>({
+  name: "StringSelectField",
   serialize(node, context) {
     const { props } = node;
     checkMaxLength(context, node, "placeholder", props.placeholder, MAX_SELECT_PLACEHOLDER);
@@ -225,7 +221,7 @@ interface DefaultValue {
  * ユーザー・ロール・メンション対象・チャンネルを選ぶ入力欄を作る。
  * defaults で props の defaultValue を default_values に、extra で種類ごとの項目を作る。
  */
-const createAutoSelectField = <Props extends SelectFieldBaseProps<string>>(
+const createAutoSelectField = <Props extends SelectFieldBaseProps>(
   name: string,
   type: 5 | 6 | 7 | 8,
   defaults: (props: Props) => readonly DefaultValue[] | undefined,
@@ -261,23 +257,23 @@ const idsAs =
   (props: { readonly defaultValue?: readonly string[] }): readonly DefaultValue[] | undefined =>
     props.defaultValue?.map((id) => ({ id, type }));
 
-export const UserSelectField = createAutoSelectField<AutoSelectFieldProps>(
-  "UserSelect",
+export const UserSelectFieldHost = createAutoSelectField<AutoSelectFieldHostProps>(
+  "UserSelectField",
   5,
   idsAs("user"),
 );
-export const RoleSelectField = createAutoSelectField<AutoSelectFieldProps>(
-  "RoleSelect",
+export const RoleSelectFieldHost = createAutoSelectField<AutoSelectFieldHostProps>(
+  "RoleSelectField",
   6,
   idsAs("role"),
 );
-export const MentionableSelectField = createAutoSelectField<MentionableSelectFieldProps>(
-  "MentionableSelect",
+export const MentionableSelectFieldHost = createAutoSelectField<MentionableSelectFieldHostProps>(
+  "MentionableSelectField",
   7,
   (props) => props.defaultValue,
 );
-export const ChannelSelectField = createAutoSelectField<ChannelSelectFieldProps>(
-  "ChannelSelect",
+export const ChannelSelectFieldHost = createAutoSelectField<ChannelSelectFieldHostProps>(
+  "ChannelSelectField",
   8,
   idsAs("channel"),
   (props) => ({
@@ -288,8 +284,8 @@ export const ChannelSelectField = createAutoSelectField<ChannelSelectFieldProps>
 /**
  * ファイルのアップロード欄。
  */
-export const FileUploadField = createHost<FileUploadFieldProps, APILabelComponent>({
-  name: "FileUpload",
+export const FileUploadFieldHost = createHost<FileUploadFieldHostProps, APILabelComponent>({
+  name: "FileUploadField",
   serialize(node, context) {
     const { props } = node;
     checkValueRange(context, node, props, MAX_FILES);
@@ -307,8 +303,8 @@ export const FileUploadField = createHost<FileUploadFieldProps, APILabelComponen
 /**
  * 選択肢から 1 つ選ぶラジオボタン。
  */
-export const RadioGroupField = createHost<RadioGroupFieldProps, APILabelComponent>({
-  name: "RadioGroup",
+export const RadioGroupFieldHost = createHost<RadioGroupFieldHostProps, APILabelComponent>({
+  name: "RadioGroupField",
   serialize(node, context) {
     const { props } = node;
     const options = context
@@ -331,8 +327,8 @@ export const RadioGroupField = createHost<RadioGroupFieldProps, APILabelComponen
 /**
  * 選択肢から複数選ぶチェックボックス。
  */
-export const CheckboxGroupField = createHost<CheckboxGroupFieldProps, APILabelComponent>({
-  name: "CheckboxGroup",
+export const CheckboxGroupFieldHost = createHost<CheckboxGroupFieldHostProps, APILabelComponent>({
+  name: "CheckboxGroupField",
   serialize(node, context) {
     const { props } = node;
     checkValueRange(context, node, props, MAX_GROUP_OPTIONS);
@@ -359,8 +355,8 @@ export const CheckboxGroupField = createHost<CheckboxGroupFieldProps, APILabelCo
 /**
  * はい・いいえで答えるチェックボックス。
  */
-export const CheckboxField = createHost<CheckboxFieldProps, APILabelComponent>({
-  name: "Checkbox",
+export const CheckboxFieldHost = createHost<CheckboxFieldHostProps, APILabelComponent>({
+  name: "CheckboxField",
   serialize(node, context) {
     return labeled(context, node, {
       type: 23,
@@ -381,16 +377,16 @@ export const Modal = createHost<ModalProps, SerializedModal>({
       node,
       [
         TextDisplay,
-        TextInputField,
-        StringSelectField,
-        UserSelectField,
-        RoleSelectField,
-        MentionableSelectField,
-        ChannelSelectField,
-        FileUploadField,
-        RadioGroupField,
-        CheckboxGroupField,
-        CheckboxField,
+        TextInputFieldHost,
+        StringSelectFieldHost,
+        UserSelectFieldHost,
+        RoleSelectFieldHost,
+        MentionableSelectFieldHost,
+        ChannelSelectFieldHost,
+        FileUploadFieldHost,
+        RadioGroupFieldHost,
+        CheckboxGroupFieldHost,
+        CheckboxFieldHost,
       ],
       { min: 1, max: MAX_MODAL_COMPONENTS },
     );

@@ -16,6 +16,7 @@ import {
   StringSelect,
   Suspense,
   TextDisplay,
+  TextInputField,
   Thumbnail,
   useModal,
   useInteraction,
@@ -325,14 +326,11 @@ describe("renderView", () => {
   });
 
   test("modal を開いて送信できる", async () => {
-    const Rename = defineModal<Record<string, never>, { name: string }>(
-      "rename",
-      (_, { TextInput }) => (
-        <Modal title="名前を変更">
-          <TextInput name="name" label="新しい名前" />
-        </Modal>
-      ),
-    );
+    const Rename = defineModal<Record<string, never>, { name: string }>("rename", (_, fields) => (
+      <Modal title="名前を変更">
+        <TextInputField field={fields.name} label="新しい名前" />
+      </Modal>
+    ));
     const Item = defineView("item", () => {
       const [name, setName] = useState("りんご");
       const rename = useModal(Rename, { onSubmit: (values) => setName(values.name) });
@@ -393,14 +391,11 @@ describe("renderCommand", () => {
       </>
     );
   });
-  const NameModal = defineModal<{ prefix: string }, { name: string }>(
-    "name",
-    (_, { TextInput }) => (
-      <Modal title="名前">
-        <TextInput name="name" label="名前" />
-      </Modal>
-    ),
-  );
+  const NameModal = defineModal<{ prefix: string }, { name: string }>("name", (_, fields) => (
+    <Modal title="名前">
+      <TextInputField field={fields.name} label="名前" />
+    </Modal>
+  ));
   const commands = {
     greet: (_: unknown, { reply, options }: CommandContext) =>
       reply(Greeting, { name: options.string("name") ?? "名無し" }),

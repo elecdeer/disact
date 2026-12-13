@@ -12,7 +12,26 @@ import { defineView } from "../runtime/view.ts";
 import { createTestSession } from "../testing/index.ts";
 import { renderToTree } from "../core/renderer.ts";
 import { serializeModal } from "../core/serialize.ts";
-import { defineModal, fieldsFor } from "./define-modal.ts";
+import { defineModal, renderModal } from "./define-modal.ts";
+import {
+  ChannelSelectField,
+  CheckboxField,
+  type CheckboxFieldProps,
+  CheckboxGroupField,
+  createFieldRefs,
+  type FieldRef,
+  type FieldRefs,
+  FileUploadField,
+  MentionableSelectField,
+  RadioGroupField,
+  type RadioGroupFieldProps,
+  RoleSelectField,
+  StringSelectField,
+  type StringSelectFieldProps,
+  TextInputField,
+  type TextInputFieldProps,
+  UserSelectField,
+} from "./fields.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
 import { useModal } from "./use-modal.ts";
 
@@ -21,16 +40,13 @@ interface RenameValues {
   note: string | undefined;
 }
 
-const Rename = defineModal<{ current: string }, RenameValues>(
-  "rename",
-  ({ current }, { TextInput }) => (
-    <Modal title="名前を変更">
-      <TextDisplay>対象: {current}</TextDisplay>
-      <TextInput name="name" label="新しい名前" defaultValue={current} maxLength={32} />
-      <TextInput name="note" label="メモ" style="paragraph" required={false} />
-    </Modal>
-  ),
-);
+const Rename = defineModal<{ current: string }, RenameValues>("rename", ({ current }, fields) => (
+  <Modal title="名前を変更">
+    <TextDisplay>対象: {current}</TextDisplay>
+    <TextInputField field={fields.name} label="新しい名前" defaultValue={current} maxLength={32} />
+    <TextInputField field={fields.note} label="メモ" style="paragraph" required={false} />
+  </Modal>
+));
 
 /**
  * 名前を表示し、ボタンから Rename の modal を開く view を作る。
@@ -170,9 +186,9 @@ describe("useModal", () => {
     };
     const Validated = defineModal<Record<string, never>, { name: string }>(
       "validated",
-      (_, { TextInput }) => (
+      (_, fields) => (
         <Modal title="検証">
-          <TextInput name="name" label="名前" />
+          <TextInputField field={fields.name} label="名前" />
         </Modal>
       ),
       { schema },
@@ -236,9 +252,9 @@ describe("useModal", () => {
   test("開発時は、modal に無い入力欄の値を読むとエラーにする", async () => {
     const Missing = defineModal<Record<string, never>, { name: string; age: string }>(
       "missing",
-      (_, { TextInput }) => (
+      (_, fields) => (
         <Modal title="入力">
-          <TextInput name="name" label="名前" />
+          <TextInputField field={fields.name} label="名前" />
         </Modal>
       ),
     );
@@ -263,40 +279,100 @@ describe("useModal", () => {
   });
 });
 
-describe("入力欄の型", () => {
+describe("入力欄の参照", () => {
   interface Values {
     title: string;
     memo: string | undefined;
     tags: readonly string[];
     agree: boolean;
   }
-  const { TextInput, StringSelect, Checkbox } = fieldsFor<Values>();
+  type Refs = FieldRefs<Values>;
 
-  test("name は値の型が合うキーに限られ、値が必須なら required: false にできない", () => {
-    type TextInputProps = Parameters<typeof TextInput<"title">>[0];
-    type OptionalTextInputProps = Parameters<typeof TextInput<"memo">>[0];
+  test("参照のキーは値の型のキーで、参照の型は値の型になる", () => {
+    expectTypeOf<keyof Refs>().toEqualTypeOf<"title" | "memo" | "tags" | "agree">();
+    expectTypeOf<Refs["memo"]>().toEqualTypeOf<FieldRef<string | undefined>>();
+  });
 
-    expectTypeOf<Parameters<typeof TextInput>[0]["name"]>().toEqualTypeOf<"title" | "memo">();
-    expectTypeOf<Parameters<typeof StringSelect>[0]["name"]>().toEqualTypeOf<"tags">();
-    expectTypeOf<Parameters<typeof Checkbox>[0]["name"]>().toEqualTypeOf<"agree">();
-    expectTypeOf<TextInputProps["required"]>().toEqualTypeOf<true | undefined>();
-    expectTypeOf<OptionalTextInputProps["required"]>().toEqualTypeOf<false>();
+  test("値の型が undefined を含む欄では required: false が必要で、含まない欄では false にできない", () => {
+    expectTypeOf<TextInputFieldProps<string>["required"]>().toEqualTypeOf<true | undefined>();
+    expectTypeOf<TextInputFieldProps<string | undefined>["required"]>().toEqualTypeOf<false>();
+    expectTypeOf<RadioGroupFieldProps<string | undefined>["required"]>().toEqualTypeOf<false>();
+  });
+
+  test("値の型が合わない欄の参照は、入力欄に渡せない", () => {
+    expectTypeOf<Refs["agree"]>().not.toExtend<TextInputFieldProps<string>["field"]>();
+    expectTypeOf<Refs["title"]>().not.toExtend<CheckboxFieldProps<boolean>["field"]>();
+    expectTypeOf<Refs["title"]>().not.toExtend<
+      StringSelectFieldProps<readonly string[]>["field"]
+    >();
+  });
+
+  test("必須の欄を受け取る部品には任意の欄も渡せるが、逆はできない", () => {
+    expectTypeOf<Refs["memo"]>().toExtend<FieldRef<string>>();
+    expectTypeOf<Refs["title"]>().not.toExtend<FieldRef<string | undefined>>();
+  });
+
+  test("複数の欄をまとめた部品には、キーと値の型が合えば modal の参照をそのまま渡せる", () => {
+    expectTypeOf<Refs>().toExtend<FieldRefs<{ title: string; memo: string | undefined }>>();
+    expectTypeOf<Refs>().not.toExtend<FieldRefs<{ title: string | undefined }>>();
+    expectTypeOf<Refs>().not.toExtend<FieldRefs<{ other: string }>>();
+  });
+
+  test("参照はキーを name にしたもので、同じキーには同じ参照を返す", () => {
+    const fields = createFieldRefs<Values>();
+
+    expect(fields.title).toEqual({ name: "title" });
+    expect(fields.title).toBe(fields.title);
+  });
+
+  test("then と toJSON は読めず、thenable や JSON の変換と誤認されない", async () => {
+    const fields = createFieldRefs<{ then: string; toJSON: string }>();
+
+    expect(fields.then).toBeUndefined();
+    expect(fields.toJSON).toBeUndefined();
+    await expect(Promise.resolve(fields)).resolves.toBe(fields);
+  });
+
+  test("部品に参照を渡して入力欄を置ける", async () => {
+    /** 任意のコメント欄 */
+    const CommentField = ({ field }: { readonly field: FieldRef<string | undefined> }) => (
+      <TextInputField field={field} label="コメント" required={false} />
+    );
+    /** 開始日と終了日の欄 */
+    const PeriodFields = ({
+      fields,
+    }: {
+      readonly fields: FieldRefs<{ start: string; end: string | undefined }>;
+    }) => (
+      <>
+        <TextInputField field={fields.start} label="開始日" />
+        <TextInputField field={fields.end} label="終了日" required={false} />
+      </>
+    );
+    const Period = defineModal<
+      Record<string, never>,
+      { comment: string | undefined; start: string; end: string | undefined }
+    >("period", (_, fields) => (
+      <Modal title="期間">
+        <PeriodFields fields={fields} />
+        <CommentField field={fields.comment} />
+      </Modal>
+    ));
+
+    const modal = serializeModal(await renderToTree(await renderModal(Period, {})));
+
+    expect(
+      modal.components.map((c) => (c.type === 18 ? [c.component.custom_id, c.label] : c)),
+    ).toEqual([
+      ["start", "開始日"],
+      ["end", "終了日"],
+      ["comment", "コメント"],
+    ]);
   });
 });
 
 describe("serializeModal", () => {
-  const {
-    TextInput,
-    StringSelect,
-    UserSelect,
-    RoleSelect,
-    MentionableSelect,
-    ChannelSelect,
-    FileUpload,
-    RadioGroup,
-    CheckboxGroup,
-    Checkbox,
-  } = fieldsFor<{
+  const fields = createFieldRefs<{
     text: string;
     color: readonly string[];
     users: readonly SelectedUser[];
@@ -313,19 +389,24 @@ describe("serializeModal", () => {
     const modal = serializeModal(
       await renderToTree(
         <Modal title="全部">
-          <StringSelect name="color" label="色" defaultValue={["red"]}>
+          <StringSelectField field={fields.color} label="色" defaultValue={["red"]}>
             <Option value="red">赤</Option>
             <Option value="blue">青</Option>
-          </StringSelect>
-          <FileUpload name="files" label="ファイル" fileTypes={["image"]} maxValues={2} />
-          <RadioGroup name="size" label="サイズ" required={false} defaultValue="m">
+          </StringSelectField>
+          <FileUploadField
+            field={fields.files}
+            label="ファイル"
+            fileTypes={["image"]}
+            maxValues={2}
+          />
+          <RadioGroupField field={fields.size} label="サイズ" required={false} defaultValue="m">
             <Option value="s">S</Option>
             <Option value="m">M</Option>
-          </RadioGroup>
-          <CheckboxGroup name="days" label="曜日">
+          </RadioGroupField>
+          <CheckboxGroupField field={fields.days} label="曜日">
             <Option value="mon">月</Option>
-          </CheckboxGroup>
-          <Checkbox name="agree" label="同意する" defaultValue />
+          </CheckboxGroupField>
+          <CheckboxField field={fields.agree} label="同意する" defaultValue />
         </Modal>,
       ),
     );
@@ -412,10 +493,10 @@ describe("serializeModal", () => {
     const modal = serializeModal(
       await renderToTree(
         <Modal title="セレクト">
-          <UserSelect name="users" label="ユーザー" defaultValue={["u1"]} />
-          <RoleSelect name="roles" label="ロール" defaultValue={["r1"]} />
-          <MentionableSelect
-            name="mentions"
+          <UserSelectField field={fields.users} label="ユーザー" defaultValue={["u1"]} />
+          <RoleSelectField field={fields.roles} label="ロール" defaultValue={["r1"]} />
+          <MentionableSelectField
+            field={fields.mentions}
             label="メンション"
             maxValues={2}
             defaultValue={[
@@ -423,8 +504,8 @@ describe("serializeModal", () => {
               { id: "r1", type: "role" },
             ]}
           />
-          <ChannelSelect
-            name="channels"
+          <ChannelSelectField
+            field={fields.channels}
             label="チャンネル"
             defaultValue={["c1"]}
             channelTypes={[0, 2]}
@@ -461,14 +542,14 @@ describe("serializeModal", () => {
   test.each([
     [
       <Modal title="重複">
-        <TextInput name="text" label="a" />
-        <TextInput name="text" label="b" />
+        <TextInputField field={fields.text} label="a" />
+        <TextInputField field={fields.text} label="b" />
       </Modal>,
       "Modal[0]: 入力欄の name が重複しています: text",
     ],
     [
       <Modal title={"x".repeat(46)}>
-        <TextInput name="text" label="a" />
+        <TextInputField field={fields.text} label="a" />
       </Modal>,
       "Modal[0]: title は最大 45 文字です（46 文字）",
     ],
@@ -483,7 +564,7 @@ describe("serializeModal", () => {
     ],
     [
       <Modal title="置けない">
-        <UserSelect name="users" label="ユーザー" />
+        <UserSelectField field={fields.users} label="ユーザー" />
         <ActionRow>
           <Button>x</Button>
         </ActionRow>

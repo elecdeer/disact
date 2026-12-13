@@ -2,11 +2,16 @@ import {
   ActionRow,
   Button,
   defineCommand,
+  CheckboxField,
   defineModal,
   defineView,
+  type FieldRef,
+  type FieldRefs,
   Modal,
   Option,
+  RadioGroupField,
   TextDisplay,
+  TextInputField,
   useModal,
   useState,
 } from "disact";
@@ -18,20 +23,48 @@ interface FeedbackValues {
   readonly anonymous: boolean;
 }
 
+/** 値の型が string | undefined の欄なら、どの modal の欄でも受け取れる */
+const CommentField = ({ field }: { readonly field: FieldRef<string | undefined> }) => (
+  <TextInputField field={field} label="コメント" style="paragraph" required={false} />
+);
+
+/** 値の型に start と end があれば、どの modal の fields も受け取れる */
+export const PeriodFields = ({
+  fields,
+}: {
+  readonly fields: FieldRefs<{ start: string; end: string | undefined }>;
+}) => (
+  <>
+    <TextInputField field={fields.start} label="開始日" placeholder="2026-01-01" />
+    <TextInputField field={fields.end} label="終了日" required={false} />
+  </>
+);
+
 /** open に渡す props の型が第 1 型引数、submit された値の型が第 2 型引数 */
 const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
   "feedback",
-  (props, { TextInput, RadioGroup, Checkbox }) => (
+  (props, fields) => (
     <Modal title={`${props.topic} の感想`}>
-      <RadioGroup name="rating" label="評価">
+      <RadioGroupField field={fields.rating} label="評価">
         <Option value="good">よかった</Option>
         <Option value="bad">いまひとつ</Option>
-      </RadioGroup>
-      <TextInput name="comment" label="コメント" style="paragraph" required={false} />
-      <Checkbox name="anonymous" label="匿名で送る" />
+      </RadioGroupField>
+      <CommentField field={fields.comment} />
+      <CheckboxField field={fields.anonymous} label="匿名で送る" />
     </Modal>
   ),
 );
+
+/** 複数の欄をまとめた部品には、fields をそのまま渡す */
+export const VacationModal = defineModal<
+  Record<string, never>,
+  { start: string; end: string | undefined; reason: string | undefined }
+>("vacation", (_, fields) => (
+  <Modal title="休暇の申請">
+    <PeriodFields fields={fields} />
+    <CommentField field={fields.reason} />
+  </Modal>
+));
 
 export const Feedback = defineView("feedback-view", (props: { topic: string }) => {
   const [result, setResult] = useState<string | null>(null);

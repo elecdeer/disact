@@ -21,6 +21,7 @@ import {
   Subtext,
   Suspense,
   TextDisplay,
+  TextInputField,
   Timestamp,
   useInteraction,
   useModal,
@@ -115,10 +116,15 @@ export const PrefecturePicker = defineView("prefecture", () => {
 
 const EditProfile = defineModal<{ current: string }, { nickname: string; bio: string | undefined }>(
   "edit-profile",
-  ({ current }, { TextInput }) => (
+  ({ current }, fields) => (
     <Modal title="プロフィールを編集">
-      <TextInput name="nickname" label="ニックネーム" defaultValue={current} maxLength={32} />
-      <TextInput name="bio" label="自己紹介" style="paragraph" required={false} />
+      <TextInputField
+        field={fields.nickname}
+        label="ニックネーム"
+        defaultValue={current}
+        maxLength={32}
+      />
+      <TextInputField field={fields.bio} label="自己紹介" style="paragraph" required={false} />
     </Modal>
   ),
 );

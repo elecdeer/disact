@@ -179,30 +179,34 @@ export {
   type ModalCommandDefinition,
 } from "./runtime/command.ts";
 export type { ReplyFunction } from "./runtime/router.ts";
-export {
-  type ChannelSelectFieldProps,
-  type CheckboxFieldProps,
-  type CheckboxGroupFieldProps,
-  type FieldBaseProps,
-  type FileUploadFieldProps,
-  type MentionableSelectFieldProps,
-  Modal,
-  type ModalProps,
-  type RadioGroupFieldProps,
-  type SerializedModal,
-  type StringSelectFieldProps,
-  type TextInputFieldProps,
-  type AutoSelectFieldProps,
-} from "./core/components/modal.ts";
+export { Modal, type ModalProps, type SerializedModal } from "./core/components/modal.ts";
 export { serializeModal } from "./core/serialize.ts";
 export { useId } from "./core/hooks.ts";
+export { defineModal, type ModalDefinition, type ModalOptions } from "./modal/define-modal.ts";
 export {
-  defineModal,
-  fieldsFor,
-  type ModalDefinition,
-  type ModalFields,
-  type ModalOptions,
-} from "./modal/define-modal.ts";
+  ChannelSelectField,
+  type ChannelSelectFieldProps,
+  CheckboxField,
+  type CheckboxFieldProps,
+  CheckboxGroupField,
+  type CheckboxGroupFieldProps,
+  type FieldRef,
+  type FieldRefs,
+  FileUploadField,
+  type FileUploadFieldProps,
+  MentionableSelectField,
+  type MentionableSelectFieldProps,
+  RadioGroupField,
+  type RadioGroupFieldProps,
+  RoleSelectField,
+  type RoleSelectFieldProps,
+  StringSelectField,
+  type StringSelectFieldProps,
+  TextInputField,
+  type TextInputFieldProps,
+  UserSelectField,
+  type UserSelectFieldProps,
+} from "./modal/fields.ts";
 export type { ModalSubmitContext } from "./modal/registry.ts";
 export type {
   StandardSchemaIssue,
