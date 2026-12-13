@@ -1,6 +1,6 @@
 import type { APIApplicationCommandInteraction, APIInteraction } from "discord-api-types/v10";
 import { waitForAcknowledgement } from "./acknowledge.ts";
-import { type Disact, type DispatchOptions, disactSettings, SUSPENSE_MARGIN_MS } from "./app.ts";
+import { type Disact, type DispatchOptions, SUSPENSE_MARGIN_MS } from "./app.ts";
 import { type CommandOptions, createCommandOptions } from "./command-options.ts";
 import type { InteractionResponse, MessageData } from "./message-body.ts";
 import { updateData } from "./responder.ts";
@@ -63,7 +63,7 @@ export const createInteractionRouter = (
   app: Disact,
   options: InteractionRouterOptions,
 ): InteractionRouter => {
-  const { rest, deferAfterMs } = disactSettings(app);
+  const { rest, deferAfterMs } = app._settings;
 
   /**
    * スラッシュコマンドなどを処理する。遅ければ先に defer し、結果を webhook で送る。
