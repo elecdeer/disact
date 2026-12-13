@@ -1,4 +1,7 @@
 import type {
+  APIChatInputApplicationCommandInteractionDataResolved,
+  APIApplicationCommandInteractionDataOption,
+  APIInteraction,
   APIInteractionDataResolved,
   APIModalInteractionResponseCallbackData,
   APIUser,
@@ -7,11 +10,13 @@ import type { MessageFile, SerializedMessage } from "../core/components/message.
 import {
   createDisact,
   DEFAULT_DEFER_AFTER_MS,
+  type Disact,
   type DisactOptions,
   SUSPENSE_MARGIN_MS,
 } from "../runtime/app.ts";
 import { createBackgroundTasks } from "../runtime/background.ts";
 import type { InteractionResponse, MessageData } from "../runtime/message-body.ts";
+import { createInteractionRouter, type InteractionRouterOptions } from "../runtime/router.ts";
 import { createMemoryStateStore } from "../runtime/store.ts";
 import type { ViewDefinition } from "../runtime/view.ts";
 import {
@@ -46,6 +51,27 @@ export interface RenderViewOptions extends Omit<DisactOptions, "views" | "rest">
   /** メッセージを作ったコマンドを実行したユーザー。省略時は user。null ならコマンドへの応答でないメッセージ */
   readonly invoker?: APIUser | null;
   readonly guildId?: string;
+}
+
+export interface RenderCommandOptions extends Omit<DisactOptions, "views" | "rest"> {
+  /** コマンドの返信などで描画する view */
+  readonly views: DisactOptions["views"];
+  /** createInteractionHandler に渡すものと同じ、コマンド名ごとの handler */
+  readonly commands: InteractionRouterOptions["commands"];
+  /** disact が処理しなかった interaction の応答を作る */
+  readonly fallback?: InteractionRouterOptions["fallback"];
+  /** コマンドを実行して操作するユーザー。省略時は TEST_USER */
+  readonly user?: APIUser;
+  readonly guildId?: string;
+  /** コマンドのオプション（discord-api-types の形） */
+  readonly options?: readonly APIApplicationCommandInteractionDataOption[];
+  /** user などのオプションで指定したものの解決済みの情報 */
+  readonly resolved?: APIChatInputApplicationCommandInteractionDataResolved;
+}
+
+export interface RenderCommandResult extends RenderViewResult {
+  /** コマンドへの最初の応答 */
+  readonly response: InteractionResponse;
 }
 
 export interface FindOptions {
@@ -107,24 +133,46 @@ export interface RenderViewResult {
   readonly settle: () => Promise<void>;
 }
 
+/** renderView と renderCommand の共通のオプション */
+interface SessionOptions extends Omit<DisactOptions, "views" | "rest"> {
+  /** 操作するユーザー。省略時は TEST_USER */
+  readonly user?: APIUser;
+  readonly guildId?: string;
+}
+
+/** 画面の状態と、interaction を送って画面に反映する操作 */
+interface Session {
+  readonly app: Disact;
+  readonly result: RenderViewResult;
+  /** 表示中のメッセージを置き換える */
+  readonly show: (message: SerializedMessage) => void;
+  /** 表示中のメッセージを編集の内容で更新する */
+  readonly edit: (data: MessageData) => void;
+  /** webhook の送り先を区別するため、interaction ごとに新しい token を作る */
+  readonly nextToken: () => string;
+  /** interaction への最初の応答を画面に反映する */
+  readonly applyResponse: (response: InteractionResponse | undefined) => void;
+  /** interaction を振り分けて、最初の応答を返す */
+  readonly route: (interaction: APIInteraction) => Promise<InteractionResponse | undefined>;
+  readonly tasks: ReturnType<typeof createBackgroundTasks>;
+}
+
 /**
- * view を描画し、react-testing-library のように表示内容で部品を探して操作できるようにする。
- * Discord REST のモックを使うので、Suspense や flush による webhook での編集も画面に反映される。
- *
- * @example
- * const { screen, user } = await renderView(Counter, { label: "回数" });
- * await user.click("+1");
- * expect(screen.getByText("回数: 1")).toBeDefined();
+ * Discord REST のモックと app を作り、画面の状態と操作をまとめる。
+ * invoker はメッセージを作ったコマンドを実行したユーザー（部品の操作の interaction に入れる）。
  */
-export const renderView = async <P extends object>(
-  view: ViewDefinition<P>,
-  props: P,
-  options: RenderViewOptions = {},
-): Promise<RenderViewResult> => {
+const createSession = (
+  options: SessionOptions & {
+    readonly views: DisactOptions["views"];
+    readonly router?: InteractionRouterOptions;
+    readonly invoker: () => APIUser | undefined;
+  },
+): Session => {
   const {
-    views = [],
+    views,
+    router: routerOptions = {},
+    invoker: invokerOf,
     user: defaultUser,
-    invoker: invokerOption,
     guildId,
     ...disactOptions
   } = options;
@@ -133,11 +181,11 @@ export const renderView = async <P extends object>(
   const app = createDisact({
     store: createMemoryStateStore(),
     ...disactOptions,
-    views: [view, ...views.filter((other) => other.name !== view.name)],
+    views,
     // 429 の再試行で実際に待たないようにする
     rest: { fetch: rest.fetch, sleep: async () => {} },
   });
-  const invoker = invokerOption === null ? undefined : (invokerOption ?? defaultUser ?? TEST_USER);
+  const route = createInteractionRouter(app, routerOptions);
 
   let message: SerializedMessage = { flags: 0, components: [], allowed_mentions: { parse: [] } };
   let modal: APIModalInteractionResponseCallbackData | undefined;
@@ -148,6 +196,11 @@ export const renderView = async <P extends object>(
    * 表示中のメッセージを、編集や更新の内容で置き換える。
    */
   const applyEdit = (data: MessageData): void => {
+    if (data.components === undefined && data.content !== undefined) {
+      // defer した後の reject など、テキストだけの編集は本人にだけ見えるメッセージとして記録する
+      ephemerals.push(data.content);
+      return;
+    }
     // Discord と同じく、添付ファイルを送らない編集では以前の添付が残り、reuse で指定した添付も残る
     const files = resolveMessageFiles(data, message.files);
     message = {
@@ -186,23 +239,29 @@ export const renderView = async <P extends object>(
     if (response === undefined) throw new Error("disact がこの操作を処理しませんでした");
     modal = undefined;
     if (response.type === 7 && response.data !== undefined) applyEdit(response.data);
-    if (response.type === 4 && response.data !== undefined) applyFollowup(response.data);
+    if (response.type === 4 && response.data !== undefined) {
+      // 部品を含む返信（コマンドや modal の submit への返信）は新しいメッセージとして表示し、
+      // テキストだけの返信（エラーや拒否）は本人にだけ見えるメッセージとして記録する
+      if ((response.data.components ?? []).length > 0) {
+        message = { flags: 0, components: [], allowed_mentions: { parse: [] } };
+        applyEdit(response.data);
+      } else {
+        applyFollowup(response.data);
+      }
+    }
+    // コマンドの defer。返信は webhook での編集で届く
+    if (response.type === 5) {
+      message = { flags: 0, components: [], allowed_mentions: { parse: [] } };
+    }
     if (response.type === 9) modal = response.data;
   };
 
-  // 本物の reply と同じく、コマンドへの応答なら最初の描画でも useInteraction() で実行したユーザーが取れるようにする
-  message = await app.renderMessage(view, props, {
-    interaction:
-      invoker === undefined
-        ? undefined
-        : createCommandInteraction({ name: view.name, user: invoker, guildId, token: nextToken() }),
-    // 本物のコマンドの返信と同じく、自動で defer するまでの時間から余裕を引いた時刻まで Suspense の中身を待つ
-    deadline:
-      Date.now() + (disactOptions.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS) - SUSPENSE_MARGIN_MS,
-    onUpdate: async (updated) => applyEdit(updated),
-    fetchCurrent: async () => message,
-    waitUntil: tasks.waitUntil,
-  });
+  /**
+   * interaction を振り分けて、最初の応答を画面に反映する。
+   */
+  const dispatch = async (interaction: APIInteraction): Promise<void> => {
+    applyResponse(await route(interaction, tasks));
+  };
 
   const contents = () => collectContents(message.components);
   const debug = (): string =>
@@ -278,19 +337,16 @@ export const renderView = async <P extends object>(
       if (button.customId === undefined)
         throw new Error("このボタンは interaction を送りません（リンクなど）");
       if (button.disabled) throw new Error(`ボタン ${button.label ?? ""} は無効になっています`);
-      applyResponse(
-        await app.dispatchComponent(
-          createComponentInteraction({
-            customId: button.customId,
-            componentType: 2,
-            message,
-            user: clickOptions.as ?? defaultUser,
-            invoker,
-            guildId,
-            token: nextToken(),
-          }),
-          tasks,
-        ),
+      await dispatch(
+        createComponentInteraction({
+          customId: button.customId,
+          componentType: 2,
+          message,
+          user: clickOptions.as ?? defaultUser,
+          invoker: invokerOf(),
+          guildId,
+          token: nextToken(),
+        }),
       );
     },
     select: async (target, values, selectOptions = {}) => {
@@ -299,39 +355,33 @@ export const renderView = async <P extends object>(
           ? target
           : screen.getSelect(target);
       if (select.disabled) throw new Error("このセレクトメニューは無効になっています");
-      applyResponse(
-        await app.dispatchComponent(
-          createComponentInteraction({
-            customId: select.customId,
-            componentType: select.type,
-            values,
-            resolved: selectOptions.resolved,
-            message,
-            user: selectOptions.as ?? defaultUser,
-            invoker,
-            guildId,
-            token: nextToken(),
-          }),
-          tasks,
-        ),
+      await dispatch(
+        createComponentInteraction({
+          customId: select.customId,
+          componentType: select.type,
+          values,
+          resolved: selectOptions.resolved,
+          message,
+          user: selectOptions.as ?? defaultUser,
+          invoker: invokerOf(),
+          guildId,
+          token: nextToken(),
+        }),
       );
     },
     submitModal: async (values, submitOptions = {}) => {
       if (modal === undefined) throw new Error("modal が開いていません");
-      applyResponse(
-        await app.dispatchModalSubmit(
-          createModalSubmitInteraction({
-            modal,
-            values,
-            resolved: submitOptions.resolved,
-            message,
-            user: submitOptions.as ?? defaultUser,
-            invoker,
-            guildId,
-            token: nextToken(),
-          }),
-          tasks,
-        ),
+      await dispatch(
+        createModalSubmitInteraction({
+          modal,
+          values,
+          resolved: submitOptions.resolved,
+          message,
+          user: submitOptions.as ?? defaultUser,
+          invoker: invokerOf(),
+          guildId,
+          token: nextToken(),
+        }),
       );
     },
     closeModal: () => {
@@ -339,7 +389,63 @@ export const renderView = async <P extends object>(
     },
   };
 
-  return { screen, user, settle: tasks.drain };
+  return {
+    app,
+    result: { screen, user, settle: tasks.drain },
+    show: (next) => {
+      message = next;
+    },
+    edit: applyEdit,
+    nextToken,
+    applyResponse,
+    route: (interaction) => route(interaction, tasks),
+    tasks,
+  };
+}; /**
+ * view を描画し、react-testing-library のように表示内容で部品を探して操作できるようにする。
+ * Discord REST のモックを使うので、Suspense や flush による webhook での編集も画面に反映される。
+ *
+ * @example
+ * const { screen, user } = await renderView(Counter, { label: "回数" });
+ * await user.click("+1");
+ * expect(screen.getByText("回数: 1")).toBeDefined();
+ */
+export const renderView = async <P extends object>(
+  view: ViewDefinition<P>,
+  props: P,
+  options: RenderViewOptions = {},
+): Promise<RenderViewResult> => {
+  const { views = [], invoker: invokerOption, ...sessionOptions } = options;
+  const invoker =
+    invokerOption === null ? undefined : (invokerOption ?? sessionOptions.user ?? TEST_USER);
+  const session = createSession({
+    ...sessionOptions,
+    views: [view, ...views.filter((other) => other.name !== view.name)],
+    invoker: () => invoker,
+  });
+  const { app, nextToken, tasks } = session;
+  const { guildId, deferAfterMs } = sessionOptions;
+
+  // 本物の reply と同じく、コマンドへの応答なら最初の描画でも useInteraction() で実行したユーザーが取れるようにする
+  session.show(
+    await app.renderMessage(view, props, {
+      interaction:
+        invoker === undefined
+          ? undefined
+          : createCommandInteraction({
+              name: view.name,
+              user: invoker,
+              guildId,
+              token: nextToken(),
+            }),
+      // 本物のコマンドの返信と同じく、自動で defer するまでの時間から余裕を引いた時刻まで Suspense の中身を待つ
+      deadline: Date.now() + (deferAfterMs ?? DEFAULT_DEFER_AFTER_MS) - SUSPENSE_MARGIN_MS,
+      onUpdate: async (updated) => session.edit(updated),
+      fetchCurrent: async () => session.result.screen.message,
+      waitUntil: tasks.waitUntil,
+    }),
+  );
+  return session.result;
 };
 
 /**
@@ -347,4 +453,46 @@ export const renderView = async <P extends object>(
  */
 const throwError = (error: Error): never => {
   throw error;
+};
+
+/**
+ * スラッシュコマンドを実行し、その応答（返信や modal）を renderView と同じく画面として調べて操作できるようにする。
+ * コマンドの handler は createInteractionHandler と同じ振り分けで実行するので、defer や defineCommand の modal も扱える。
+ *
+ * @example
+ * const { screen, user } = await renderCommand("counter", { views: [Counter], commands });
+ * await user.click("+1");
+ */
+export const renderCommand = async (
+  name: string,
+  options: RenderCommandOptions,
+): Promise<RenderCommandResult> => {
+  const {
+    views,
+    commands,
+    fallback,
+    options: commandOptions,
+    resolved,
+    ...sessionOptions
+  } = options;
+  const invoker = sessionOptions.user ?? TEST_USER;
+  const session = createSession({
+    ...sessionOptions,
+    views,
+    router: { commands, fallback },
+    invoker: () => invoker,
+  });
+  const response = await session.route(
+    createCommandInteraction({
+      name,
+      user: invoker,
+      guildId: sessionOptions.guildId,
+      token: session.nextToken(),
+      options: commandOptions,
+      resolved,
+    }),
+  );
+  if (response === undefined) throw new Error(`コマンド「${name}」は処理されませんでした`);
+  session.applyResponse(response);
+  return { ...session.result, response };
 };
