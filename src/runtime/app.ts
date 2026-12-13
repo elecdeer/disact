@@ -143,28 +143,23 @@ export interface Disact {
     interaction: APIModalSubmitInteraction,
     options?: DispatchOptions,
   ) => Promise<InteractionResponse | undefined>;
+  /**
+   * handler が app と共有する設定。disact の内部で使うもので、利用者が読み書きするものではない。
+   * @internal
+   */
+  readonly _settings: DisactSettings;
 }
 
-/** handler が app と共有する設定。指定を createDisact の 1 か所にまとめるため、handler はここから読む */
+/**
+ * handler が app と共有する設定。指定を createDisact の 1 か所にまとめるため、handler はここから読む。
+ * WeakMap で app に紐づけると、disact が 2 重に読み込まれたときや createDisact を通らない app で設定が黙って欠けるので、app のプロパティにしている
+ */
 export interface DisactSettings {
   readonly rest: DiscordRestOptions | undefined;
   readonly deferAfterMs: number;
   readonly dev: boolean;
   readonly messages: SystemMessages;
 }
-
-const settingsOf = new WeakMap<Disact, DisactSettings>();
-
-/**
- * createDisact に渡した rest と deferAfterMs を取り出す。createDisact で作ったものでなければ既定値を返す。
- */
-export const disactSettings = (app: Disact): DisactSettings =>
-  settingsOf.get(app) ?? {
-    rest: undefined,
-    deferAfterMs: DEFAULT_DEFER_AFTER_MS,
-    dev: false,
-    messages: DEFAULT_MESSAGES,
-  };
 
 /** 保存先の情報。store を使っている場合だけ instanceId を持つ */
 interface Persistence {
@@ -640,13 +635,13 @@ export const createDisact = (options: DisactOptions): Disact => {
         dispatchOptions,
       );
     },
+    _settings: {
+      rest: options.rest,
+      deferAfterMs: options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
+      dev: options.dev === true,
+      messages,
+    },
   };
-  settingsOf.set(app, {
-    rest: options.rest,
-    deferAfterMs: options.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS,
-    dev: options.dev === true,
-    messages,
-  });
   return app;
 };
 

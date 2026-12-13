@@ -5,7 +5,7 @@ import type {
 } from "discord-api-types/v10";
 import { parseModalValues, strictValues } from "../modal/values.ts";
 import { waitForAcknowledgement } from "./acknowledge.ts";
-import { type Disact, type DispatchOptions, disactSettings, SUSPENSE_MARGIN_MS } from "./app.ts";
+import { type Disact, type DispatchOptions, SUSPENSE_MARGIN_MS } from "./app.ts";
 import { commandModalSubmit, isModalRejection, rejectModal } from "./command.ts";
 import { type CommandOptions, createCommandOptions } from "./command-options.ts";
 import { decodeCommandModalCustomId } from "./custom-id.ts";
@@ -81,7 +81,7 @@ export const createInteractionRouter = (
   app: Disact,
   options: InteractionRouterOptions,
 ): InteractionRouter => {
-  const { rest, deferAfterMs, dev, messages } = disactSettings(app);
+  const { rest, deferAfterMs, dev, messages } = app._settings;
 
   /**
    * コマンドや、コマンドから開いた modal の submit の handler を実行する。
