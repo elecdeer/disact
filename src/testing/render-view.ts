@@ -196,7 +196,9 @@ export const renderView = async <P extends object>(
       invoker === undefined
         ? undefined
         : createCommandInteraction({ name: view.name, user: invoker, guildId, token: nextToken() }),
-    deadline: Date.now() + DEFAULT_DEFER_AFTER_MS - SUSPENSE_MARGIN_MS,
+    // 本物のコマンドの返信と同じく、自動で defer するまでの時間から余裕を引いた時刻まで Suspense の中身を待つ
+    deadline:
+      Date.now() + (disactOptions.deferAfterMs ?? DEFAULT_DEFER_AFTER_MS) - SUSPENSE_MARGIN_MS,
     onUpdate: async (updated) => applyEdit(updated),
     fetchCurrent: async () => message,
     waitUntil: tasks.waitUntil,
