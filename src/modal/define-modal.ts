@@ -2,6 +2,7 @@ import type { APIAttachment } from "discord-api-types/v10";
 import {
   type AutoSelectFieldProps,
   ChannelSelectField,
+  type ChannelSelectFieldProps,
   CheckboxField,
   type CheckboxFieldProps,
   CheckboxGroupField,
@@ -9,6 +10,7 @@ import {
   FileUploadField,
   type FileUploadFieldProps,
   MentionableSelectField,
+  type MentionableSelectFieldProps,
   RadioGroupField,
   type RadioGroupFieldProps,
   RoleSelectField,
@@ -62,10 +64,10 @@ export interface ModalFields<V> {
     props: Field<AutoSelectFieldProps, K, { readonly required?: boolean }>,
   ) => DisactElement;
   readonly MentionableSelect: <K extends KeysMatching<V, readonly SelectedMentionable[]>>(
-    props: Field<AutoSelectFieldProps, K, { readonly required?: boolean }>,
+    props: Field<MentionableSelectFieldProps, K, { readonly required?: boolean }>,
   ) => DisactElement;
   readonly ChannelSelect: <K extends KeysMatching<V, readonly SelectedChannel[]>>(
-    props: Field<AutoSelectFieldProps, K, { readonly required?: boolean }>,
+    props: Field<ChannelSelectFieldProps, K, { readonly required?: boolean }>,
   ) => DisactElement;
   readonly FileUpload: <K extends KeysMatching<V, readonly APIAttachment[]>>(
     props: Field<FileUploadFieldProps, K, { readonly required?: boolean }>,

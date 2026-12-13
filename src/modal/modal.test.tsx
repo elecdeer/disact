@@ -1,6 +1,11 @@
 import type { APIAttachment } from "discord-api-types/v10";
 import { describe, expect, expectTypeOf, test, vi } from "vite-plus/test";
-import type { SelectedUser } from "../core/event.ts";
+import type {
+  SelectedChannel,
+  SelectedMentionable,
+  SelectedRole,
+  SelectedUser,
+} from "../core/event.ts";
 import { ActionRow, Button, Modal, Option, TextDisplay, useState } from "../index.ts";
 import { createDisact } from "../runtime/app.ts";
 import { defineView } from "../runtime/view.ts";
@@ -280,16 +285,29 @@ describe("入力欄の型", () => {
 });
 
 describe("serializeModal", () => {
-  const { TextInput, StringSelect, UserSelect, FileUpload, RadioGroup, CheckboxGroup, Checkbox } =
-    fieldsFor<{
-      text: string;
-      color: readonly string[];
-      users: readonly SelectedUser[];
-      files: readonly APIAttachment[];
-      size: string | undefined;
-      days: readonly string[];
-      agree: boolean;
-    }>();
+  const {
+    TextInput,
+    StringSelect,
+    UserSelect,
+    RoleSelect,
+    MentionableSelect,
+    ChannelSelect,
+    FileUpload,
+    RadioGroup,
+    CheckboxGroup,
+    Checkbox,
+  } = fieldsFor<{
+    text: string;
+    color: readonly string[];
+    users: readonly SelectedUser[];
+    roles: readonly SelectedRole[];
+    mentions: readonly SelectedMentionable[];
+    channels: readonly SelectedChannel[];
+    files: readonly APIAttachment[];
+    size: string | undefined;
+    days: readonly string[];
+    agree: boolean;
+  }>();
 
   test("入力欄を Label で包んだ JSON にする", async () => {
     const modal = serializeModal(
@@ -388,6 +406,56 @@ describe("serializeModal", () => {
         },
       ]
     `);
+  });
+
+  test("自動で選択肢を出すセレクトは、初期値を種類つきの default_values にする", async () => {
+    const modal = serializeModal(
+      await renderToTree(
+        <Modal title="セレクト">
+          <UserSelect name="users" label="ユーザー" defaultValue={["u1"]} />
+          <RoleSelect name="roles" label="ロール" defaultValue={["r1"]} />
+          <MentionableSelect
+            name="mentions"
+            label="メンション"
+            maxValues={2}
+            defaultValue={[
+              { id: "u1", type: "user" },
+              { id: "r1", type: "role" },
+            ]}
+          />
+          <ChannelSelect
+            name="channels"
+            label="チャンネル"
+            defaultValue={["c1"]}
+            channelTypes={[0, 2]}
+          />
+        </Modal>,
+      ),
+    );
+
+    expect(
+      modal.components.map((c) =>
+        c.type === 18 && "default_values" in c.component
+          ? {
+              type: c.component.type,
+              default_values: c.component.default_values,
+              channel_types: "channel_types" in c.component ? c.component.channel_types : undefined,
+            }
+          : c,
+      ),
+    ).toEqual([
+      { type: 5, default_values: [{ id: "u1", type: "user" }], channel_types: undefined },
+      { type: 6, default_values: [{ id: "r1", type: "role" }], channel_types: undefined },
+      {
+        type: 7,
+        default_values: [
+          { id: "u1", type: "user" },
+          { id: "r1", type: "role" },
+        ],
+        channel_types: undefined,
+      },
+      { type: 8, default_values: [{ id: "c1", type: "channel" }], channel_types: [0, 2] },
+    ]);
   });
 
   test.each([
