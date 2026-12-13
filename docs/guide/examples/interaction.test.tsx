@@ -27,7 +27,7 @@ describe("AdminPanel", () => {
 
     expect({ texts: screen.texts(), ephemerals: screen.ephemerals() }).toStrictEqual({
       texts: ["🔓 解除中"],
-      ephemerals: ["このメッセージを操作できるのは、コマンドを実行した人だけです。"],
+      ephemerals: ["管理者だけが操作できます。"],
     });
   });
 });

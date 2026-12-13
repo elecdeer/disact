@@ -42,8 +42,10 @@ export const SUSPENSE_MARGIN_MS = 500;
 export interface SystemMessages {
   /** view が見つからない、バージョンが違う、state が無いなど */
   readonly expired: string;
-  /** access で許可されていないユーザーが操作した */
+  /** access: "invoker" の view を、コマンドを実行した人以外が操作した */
   readonly forbidden: string;
+  /** access の関数が false を返した（文字列を返した場合はその文字列を使う） */
+  readonly denied: string;
   /** handler や描画で例外が起きた */
   readonly error: string;
   /** 同じメッセージへの別の操作と競合した */
@@ -53,6 +55,7 @@ export interface SystemMessages {
 const DEFAULT_MESSAGES: SystemMessages = {
   expired: "このメッセージの操作は期限切れです。もう一度コマンドを実行してください。",
   forbidden: "このメッセージを操作できるのは、コマンドを実行した人だけです。",
+  denied: "このメッセージを操作する権限がありません。",
   error: "処理中にエラーが発生しました。",
   conflict: "ほかの操作と重なったため、反映できませんでした。もう一度お試しください。",
 };
@@ -420,8 +423,9 @@ export const createDisact = (options: DisactOptions): Disact => {
     const event = createComponentEvent(interaction, async () => {
       await commit();
     });
-    if (!isAllowed(view.access, event)) {
-      await responder.ephemeral(messages.forbidden);
+    const denial = accessDenial(view.access, event, messages);
+    if (denial !== undefined) {
+      await responder.ephemeral(denial);
       return;
     }
 
@@ -643,14 +647,22 @@ const findAfterPending = async <T>(
 };
 
 /**
- * 操作したユーザーが view を操作できるか判定する。
+ * 操作したユーザーが view を操作できるか判定する。操作できなければ拒否のメッセージを返す。
  */
-const isAllowed = (access: ViewAccess, event: ComponentEvent): boolean => {
-  if (access === "anyone") return true;
-  if (typeof access === "function") return access(event);
+const accessDenial = (
+  access: ViewAccess,
+  event: ComponentEvent,
+  messages: SystemMessages,
+): string | undefined => {
+  if (access === "anyone") return undefined;
+  if (typeof access === "function") {
+    const result = access(event);
+    if (typeof result === "string") return result;
+    return result ? undefined : messages.denied;
+  }
   // コマンドへの応答でないメッセージには実行者がいないので、誰でも操作できる
   const invoker = event.interaction.message.interaction_metadata?.user.id;
-  return invoker === undefined || invoker === event.user.id;
+  return invoker === undefined || invoker === event.user.id ? undefined : messages.forbidden;
 };
 
 /**

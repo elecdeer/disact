@@ -106,7 +106,8 @@ custom_id → instanceId / path / event を取り出す
 
 ## インタラクション
 
-- view ごとに `access: "invoker" | "anyone" | (interaction) => boolean` を指定できる。**既定は `"invoker"`**。権限のない人が操作したら ephemeral で拒否を返す
+- view ごとに `access: "invoker" | "anyone" | (event) => boolean | string` を指定できる。**既定は `"invoker"`**。権限のない人が操作したら ephemeral で拒否を返す
+  - 拒否の文言は access の種類で分ける。`"invoker"` は `messages.forbidden`（コマンドを実行した人だけ）、関数が false を返したら `messages.denied`（権限が無い）。関数が文字列を返したらそれを使う（ロールや期限など、拒否の理由は関数の中でしか分からないため）
 - select は**制御コンポーネント**にする（`value` と `onSelect`）。`value` を省略した場合は、ライブラリが内部の state で直前の選択を保持する
   - 公開する `StringSelect` などは host 要素を包む関数コンポーネントにし、その `useState` に選択を保存する。host 要素は state を持てず、描画し直すと選択が消えるため
   - `value` を渡したときも hook は呼ぶが、初期値のままなので保存されず custom_id は長くならない。包む分だけ path が 1 段深くなる（エラーの位置は `StringSelect[0] > StringSelect[0]` のように出る）

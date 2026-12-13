@@ -7,9 +7,9 @@ import { assertViewIdentity } from "./custom-id.ts";
  * 誰が view を操作できるか。
  * - "invoker": メッセージを作ったコマンドを実行した本人だけ（コマンドへの応答でないメッセージは誰でも）
  * - "anyone": 誰でも
- * - 関数: true を返したユーザーだけ
+ * - 関数: true を返したユーザーだけ。文字列を返すと、その文字列を拒否のメッセージにして拒否する
  */
-export type ViewAccess = "invoker" | "anyone" | ((event: ComponentEvent) => boolean);
+export type ViewAccess = "invoker" | "anyone" | ((event: ComponentEvent) => boolean | string);
 
 export interface ViewOptions {
   /** custom_id に入れる名前。英数字・_・- の 1〜32 文字 */

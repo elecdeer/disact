@@ -36,13 +36,13 @@ export const Poll = defineView(
   },
 );
 
-/** ADMIN_ROLE_ID のロールを持つメンバーだけが操作できる */
+/** ADMIN_ROLE_ID のロールを持つメンバーだけが操作できる。文字列を返すと、それを拒否のメッセージにする */
 const ADMIN_ROLE_ID = "200000000000000001";
 
 export const AdminPanel = defineView(
   {
     name: "admin-panel",
-    access: (e) => e.member?.roles.includes(ADMIN_ROLE_ID) === true,
+    access: (e) => e.member?.roles.includes(ADMIN_ROLE_ID) === true || "管理者だけが操作できます。",
   },
   () => {
     const [locked, setLocked] = useState(false);

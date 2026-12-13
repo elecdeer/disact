@@ -314,6 +314,40 @@ describe("createDisact", () => {
 
       expect(results).toStrictEqual([4, 7]);
     });
+
+    test("関数が false を返したら、コマンドの実行者に限る文言ではなく権限が無いことを返す", async () => {
+      const Locked = defineView({ name: "locked", access: () => false }, () => (
+        <ActionRow>
+          <Button>x</Button>
+        </ActionRow>
+      ));
+      const app = createDisact({ views: [Locked], messages: { denied: "管理者専用です" } });
+      const session = await createTestSession(app, Locked, {});
+
+      const { response } = await session.click("x");
+
+      expect(response?.type === 4 ? response.data?.content : undefined).toBe("管理者専用です");
+    });
+
+    test("関数が文字列を返したら、その文字列で拒否する", async () => {
+      const Locked = defineView(
+        { name: "locked-reason", access: () => "締め切りを過ぎたので投票できません" },
+        () => (
+          <ActionRow>
+            <Button>x</Button>
+          </ActionRow>
+        ),
+      );
+      const app = createDisact({ views: [Locked] });
+      const session = await createTestSession(app, Locked, {});
+
+      const { response } = await session.click("x");
+
+      expect({
+        content: response?.type === 4 ? response.data?.content : undefined,
+        texts: session.texts(),
+      }).toStrictEqual({ content: "締め切りを過ぎたので投票できません", texts: [] });
+    });
   });
 
   describe("期限切れとエラー", () => {
