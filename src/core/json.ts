@@ -42,7 +42,14 @@ export type RequireJson<T, Message extends string> = [T] extends [JsonValue]
 const isJsonArray = (value: JsonValue): value is readonly JsonValue[] => Array.isArray(value);
 
 /**
+ * オブジェクトの、値が undefined でないプロパティのキー。JSON にしたときに残るキーにあたる。
+ */
+const definedKeys = (value: { readonly [key: string]: JsonValue }): string[] =>
+  Object.keys(value).filter((key) => value[key] !== undefined);
+
+/**
  * 2 つの JSON の値が同じ内容か判定する。
+ * 値が undefined のプロパティは、JSON にしたときと同じく無いものとして比べる。
  */
 export const jsonEqual = (a: JsonValue, b: JsonValue): boolean => {
   if (a === b) return true;
@@ -54,8 +61,8 @@ export const jsonEqual = (a: JsonValue, b: JsonValue): boolean => {
       return other !== undefined && jsonEqual(value, other);
     });
   }
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
+  const keys = definedKeys(a);
+  if (keys.length !== definedKeys(b).length) return false;
   return keys.every((key) => {
     const left = a[key];
     const right = b[key];
