@@ -51,14 +51,17 @@ export type CommandModalSubmit = (
   context: CommandModalSubmitContext,
 ) => Promise<InteractionResponse>;
 
-/** defineCommand で作った定義の、modal の submit の処理 */
-const submitHandlers = new WeakMap<object, CommandModalSubmit>();
+/**
+ * defineCommand で作った定義に、modal の submit の処理を持たせるキー。
+ * disact が 2 重に読み込まれても読めるよう、WeakMap ではなく Symbol.for のキーで定義自身に持たせる
+ */
+export const COMMAND_MODAL_SUBMIT: unique symbol = Symbol.for("disact.command-modal-submit");
 
 /**
  * コマンドの定義から、modal の submit の処理を取り出す。modal を持たない定義なら undefined を返す。
  */
 export const commandModalSubmit = (definition: CommandDefinition): CommandModalSubmit | undefined =>
-  submitHandlers.get(definition);
+  typeof definition === "function" ? undefined : definition[COMMAND_MODAL_SUBMIT];
 
 /**
  * modal を開けるコマンドを定義する。handle の openModal で modal を開き、submit された値を onSubmit で受け取る。
@@ -75,7 +78,22 @@ export const defineCommand = <P extends object, V>(
   definition: ModalCommandDefinition<P, V>,
 ): CommandDefinition => {
   const { modal } = definition;
-  const command: CommandDefinition = {
+  const submit: CommandModalSubmit = async (values, props, context) => {
+    // 以下の型アサーションは、props が openModal(props: P) で custom_id に入れたものであることと、
+    // values が modal の入力欄（Values のキーに型で結びついたもの）から作られたものであることに基づく
+    let parsed: V;
+    if (modal.schema === undefined) {
+      parsed = values as V;
+    } else {
+      const result = await modal.schema["~standard"].validate(values);
+      if (result.issues !== undefined) {
+        return context.reject(result.issues.map((issue) => issue.message).join("\n"));
+      }
+      parsed = result.value;
+    }
+    return definition.onSubmit(parsed, props as P, context);
+  };
+  return {
     ephemeral: definition.ephemeral,
     handle: (interaction, context) =>
       definition.handle(interaction, {
@@ -93,23 +111,8 @@ export const defineCommand = <P extends object, V>(
           return { type: 9, data: { custom_id: customId, ...serialized } };
         },
       }),
+    [COMMAND_MODAL_SUBMIT]: submit,
   };
-  submitHandlers.set(command, async (values, props, context) => {
-    // 以下の型アサーションは、props が openModal(props: P) で custom_id に入れたものであることと、
-    // values が modal の入力欄（Values のキーに型で結びついたもの）から作られたものであることに基づく
-    let parsed: V;
-    if (modal.schema === undefined) {
-      parsed = values as V;
-    } else {
-      const result = await modal.schema["~standard"].validate(values);
-      if (result.issues !== undefined) {
-        return context.reject(result.issues.map((issue) => issue.message).join("\n"));
-      }
-      parsed = result.value;
-    }
-    return definition.onSubmit(parsed, props as P, context);
-  });
-  return command;
 };
 
 /**

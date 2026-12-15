@@ -8,7 +8,8 @@ export interface ErrorBoundaryProps {
   readonly children?: DisactNode;
 }
 
-const boundaries = new WeakSet<FunctionComponent<never>>();
+// disact が 2 重に読み込まれても ErrorBoundary を見分けられるよう、WeakSet ではなく Symbol.for のキーで印を付ける
+const ERROR_BOUNDARY: unique symbol = Symbol.for("disact.error-boundary");
 
 /**
  * 子の描画で例外が起きたら、代わりに fallback を描画する。
@@ -16,9 +17,9 @@ const boundaries = new WeakSet<FunctionComponent<never>>();
  * 描画結果の検証（コンポーネント数の上限など）のエラーは対象外。
  */
 export const ErrorBoundary = (props: ErrorBoundaryProps): DisactNode => props.children;
-boundaries.add(ErrorBoundary);
+Object.defineProperty(ErrorBoundary, ERROR_BOUNDARY, { value: true });
 
 /**
  * コンポーネントが ErrorBoundary かどうかを判定する。
  */
-export const isErrorBoundary = (type: FunctionComponent<never>): boolean => boundaries.has(type);
+export const isErrorBoundary = (type: FunctionComponent<never>): boolean => ERROR_BOUNDARY in type;
