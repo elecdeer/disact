@@ -13,6 +13,13 @@ const VIEW_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const VERSION_PATTERN = /^[A-Za-z0-9_.-]{1,16}$/;
 const INSTANCE_ID_PATTERN = /^[A-Za-z0-9]{1,32}$/;
 
+/**
+ * CBOR に書き出すときの設定。
+ * 値が undefined のプロパティは、JSON にしたときと同じく書かない（JsonCompatible が許す形）。
+ * 書くと、読み戻しの allowUndefined: false で拒まれる
+ */
+const ENCODE_OPTIONS = { ignoreUndefinedProperties: true } as const;
+
 /** view を描画し直すのに必要な情報 */
 export interface ViewSnapshot {
   readonly props: JsonValue;
@@ -120,7 +127,7 @@ export const unpackSnapshot = (packed: unknown): ViewSnapshot | undefined => {
  */
 export const encodeSnapshot = (snapshot: ViewSnapshot): string => {
   // Discord は custom_id の長さをコードポイントで数えるので、CBOR を 1 文字 15 ビットの文字列に詰める
-  return encodeBase32768(encode(packSnapshot(snapshot)));
+  return encodeBase32768(encode(packSnapshot(snapshot), ENCODE_OPTIONS));
 };
 
 /**
