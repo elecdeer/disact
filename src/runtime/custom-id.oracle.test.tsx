@@ -1,50 +1,86 @@
 /*
- * この oracle は、storage: "inline" の view が props と state を custom_id に保存し、
- * 次の interaction でそれを読み戻して描画し直すという約束を受け持つ。約束は `renderView` で
- * ボタンを押した後に view が見る props と state、メッセージに出た custom_id、`decodeCustomId` の
- * 戻り値で確かめる。受け持つコードは src/runtime/custom-id.ts の encodeCustomId と decodeCustomId
- * （そこから呼ぶ pack と base32768 を含む）と、src/core/json.ts#jsonEqual。
+ * この oracle は、view が props と state を保存し（storage: "inline" なら custom_id に、"store" なら
+ * store に）、次の interaction でそれを読み戻して描画し直すという約束と、コマンドから開いた modal が
+ * openModal の props を custom_id に入れ、送信のときに onSubmit に渡すという約束を受け持つ。約束は
+ * `renderView` と `renderCommand` で操作した後に view と onSubmit が見る値、メッセージと modal に出た
+ * custom_id、その読み取り（`decodeCustomId`、`decodeCommandModalCustomId`、store の load）で確かめる。
+ * 受け持つコードは src/runtime/custom-id.ts の encodeCustomId、decodeCustomId、
+ * encodeCommandModalCustomId、decodeCommandModalCustomId、parseSnapshot、src/core/json.ts#jsonEqual、
+ * src/runtime/store.ts#createMemoryStateStore、src/cloudflare/index.ts#createDurableObjectStateStore。
  *
  * ```tsx
  * await renderView(View, { init: { filter: undefined }, … }); await user.click("set-1") // setS(v)
- * // → view が見る props は { init: {}, … }、state は v を JSON として保存した値
- * // → 初期値と同じ値に戻した state は custom_id に入らない
- * // → 出てくる custom_id はどれも 100 文字以内で、decodeCustomId で同じ props と state が読める
+ * // → view が見る props は { init: {}, … }、state は v を JSON として保存した値（inline でも store でも）
+ * // → 初期値と同じ値に戻した state は保存しない
+ * // → inline の custom_id は 100 文字以内で、decodeCustomId で同じ props と state が読める
+ * // → store の custom_id はどれも store の同じ場所を指し、そこから同じ props と state が読める
+ * openModal({ prefix: "大", suffix: undefined }); await user.submitModal(…)
+ * // → onSubmit は props { prefix: "大" } を受け取る。modal の custom_id は 100 文字以内
  * decodeCustomId("d3i:rt:0一一壊れた文字列") // → 例外を投げない
- * decodeCustomId("hello") // → undefined
+ * decodeCommandModalCustomId("hello") // → undefined
  * ```
  *
  * `{ filter: undefined }` は型（JsonCompatible）の上では JSON として保存できる値で、JSON にすれば
- * `{}` になる。では、custom_id を通した後の view は何を見るか。CBOR は undefined を書けるので、
- * 書き出しで落とさなければ読み戻しで拒まれ、ボタンが「期限切れ」になる。
+ * `{}` になる。では、保存して読み戻した後の view や onSubmit は何を見るか。CBOR は undefined を
+ * 書けるので、書き出しで落とさなければ読み戻しで拒まれ、ボタンや modal の送信が「期限切れ」になる
+ * （#34 は view の custom_id、#37 はコマンドの modal の custom_id で、この形で壊れていた）。保存先が
+ * 変わっても同じ問いが残る。メモリの store はオブジェクトをそのまま持ち、Durable Object の store は
+ * JSON 文字列にして持つので、同じ view でも保存先によって読み戻す値の作り方が違う。
  *
- * 動く部分は 3 つある。保存（snapshot）は、初期値と違う state だけを位置とフックの番号で拾う。
- * 詰め物（pack と CBOR と base32768）は、その snapshot を 1 文字 15 ビットの文字列にする。
- * 読み戻し（decode）は、その文字列から snapshot を作り直し、形が違えば undefined を返す。
+ * 動く部分は 4 つある。保存（snapshot）は、初期値と違う state だけを位置とフックの番号で拾う。
+ * 詰め物（pack と CBOR と base32768）は、その snapshot や modal の props を 1 文字 15 ビットの文字列に
+ * する。store は、snapshot を instance ID ごとに持ち、custom_id にはその参照だけを入れる。
+ * 読み戻し（decode と store の load）は、それらから snapshot や props を作り直し、形が違えば
+ * undefined を返す。
  *
- * 保存と読み戻し：JSON として保存できるどんな props と、どんな setState の並びでも、各操作の後に
- * view が見る props と state は、その値を JSON として保存した値と等しい（README「custom_id（または
- * 外部のストア）に保存した props と state からメッセージを描画し直して」、docs/guide/02-state.md
- * 「state は interaction をまたいで保存され」「JSON として保存できる値」、src/core/json.ts
- * 「undefined のプロパティは JSON 化で消えるだけなので許す」）。値が undefined のプロパティは
- * 無いものとして扱う。破れると、利用者には「期限切れ」か、別の値の state が見える。
+ * 保存と読み戻し：JSON として保存できるどんな props と、どんな setState の並びでも、どの保存先でも、
+ * 各操作の後に view が見る props と state は、その値を JSON として保存した値と等しい（README
+ * 「custom_id（または外部のストア）に保存した props と state からメッセージを描画し直して」、
+ * docs/guide/02-state.md「state は interaction をまたいで保存され」「JSON として保存できる値」、
+ * src/core/json.ts「undefined のプロパティは JSON 化で消えるだけなので許す」）。値が undefined の
+ * プロパティは無いものとして扱う。破れると、利用者には「期限切れ」か、別の値の state が見える。
+ * store の view は custom_id に参照だけを入れるので、値の大きさによらず「収まらない」エラーにならない
+ * （docs/guide/02-state.md「state の量の制限はストアしだいです」）。
  *
- * 100 文字：描画に成功したどの view でも、出てくる custom_id はすべて 100 コードポイント以内で、
- * decodeCustomId で同じ view 名、バージョン、props と、初期値と違う state の値が読める
- * （docs/guide/02-state.md「custom_id は 100 文字までです」「初期値と同じ値の state を保存しません」、
- * docs/design.md「Discord は custom_id の 100 文字の上限をコードポイントで数え」）。
+ * 100 文字：描画に成功したどの view でも、出てくる custom_id はすべて 100 コードポイント以内で
+ * （docs/guide/02-state.md「custom_id は 100 文字までです」、docs/design.md「Discord は custom_id の
+ * 100 文字の上限をコードポイントで数え」）、同じ view 名、バージョン、props と、初期値と違う state の
+ * 値が読める（「初期値と同じ値の state を保存しません」）。inline の view では decodeCustomId で
+ * custom_id から読み、store の view では、どの操作の後の custom_id もメッセージを最初に描画したときと
+ * 同じ store の場所を指し、そこから読む（src/cloudflare/index.ts DisactStateObject の JSDoc
+ * 「メッセージ 1 つにつき 1 つ使う」）。
+ *
+ * コマンドの modal の保存と読み戻し：JSON として保存できるどんな props と、どんなコマンド名でも、
+ * openModal で開いた modal を送信すると、onSubmit はその props を JSON として保存した値で受け取り、
+ * 期限切れにならない（docs/guide/06-modal.md「`onSubmit` は、submit された値と `openModal` に渡した
+ * props を受け取り」、src/runtime/command.ts「props は submit のときに onSubmit に渡る」）。
+ * 収まらない props では openModal がエラーになる（「収まらなければエラー」）。
+ *
+ * コマンドの modal の 100 文字：開けたどの modal でも、custom_id は 100 コードポイント以内で、
+ * decodeCommandModalCustomId でコマンド名と、props を JSON として保存した値が読める（docs/design.md
+ * 「modal の custom_id にはコマンド名と props を入れる」）。
  *
  * 読み取り：どんな文字列を渡しても decodeCustomId は例外を投げず、`d3i:` か `d3r:` で始まらなければ
  * undefined を返す（src/runtime/custom-id.ts の JSDoc「disact が作ったものでなければ undefined を
  * 返す」と、そこに書かれた形式 `d3<i|r>:<view>:<version><handler><data>`）。
+ * decodeCommandModalCustomId も例外を投げず、`d3c:` で始まらなければ undefined を返す（JSDoc
+ * 「その形でなければ undefined を返す」と形式 `d3c:<command>:<props>`）。
  *
- * model は history だけから、各操作の後の props と state を「JSON として保存した値」として計算する。
- * history は props（init、extra、子の key の並び）と、どのボタンでどの値を setState するかの並びで、
- * 値が undefined のプロパティ、初期値に戻す操作、整数の形の key（"0" と "01"）を作った history を
- * 必ず通る。driver は view の描画のたびに props と state を写し取り、押した後の応答の種類と、
- * メッセージのすべての custom_id とその decodeCustomId の結果を記録する。check は操作ごとに比べる。
- * custom_id に収まるかは model が大きさの上限から判定し、上限が 100 文字を超えうる操作だけは
- * 「収まらない」エラーも認める。
+ * view の model は history だけから、各操作の後の props と state を「JSON として保存した値」として
+ * 計算する。history は保存先（inline、メモリの store、Durable Object の store）、props（init、extra、
+ * 子の key の並び）と、どのボタンでどの値を setState するかの並びで、値が undefined のプロパティ、
+ * 初期値に戻す操作、整数の形の key（"0" と "01"）、inline には収まらない大きさの値を store に保存する
+ * history を必ず通る。driver は view の描画のたびに props と state を写し取り、押した後の応答の種類と、
+ * メッセージのすべての custom_id とその中身（store の参照なら store から読んだもの）を記録する。
+ * instance ID は乱数なので、history の中で何番目に出てきた場所かで記録する。check は操作ごとに
+ * 比べる。inline の custom_id に収まるかは model が大きさの上限から判定し、上限が 100 文字を超えうる
+ * 操作だけは「収まらない」エラーも認める。Durable Object の store は、DisactStateObject を
+ * ctx.storage だけメモリ上の Map に置き換えて Node で動かす（値は保存と読み出しのたびに複製する）。
+ *
+ * modal の model は、openModal の props を JSON として保存した値と、custom_id の長さの上限を計算する。
+ * history はコマンド名（漢字の名前と 32 文字の名前を含む）と props で、値が undefined のプロパティを
+ * 持つ props を必ず通る。driver は renderCommand でコマンドを実行し、開いた modal の custom_id と、
+ * 送信した後に onSubmit が受け取った props と、期限切れなどの応答を記録する。
  *
  * 決めたこと：Decision by elecdeer (GitHub elecdeer), 2026-12-14: オブジェクトのキーの順番は保存しない。
  * 比べるときはキーの順番を見ない。
@@ -52,16 +88,42 @@
  * 確かめないこと：`-0` が `0` になるか（JSON にすれば 0 になるが、決まっていないので両方を認める）。
  * サロゲートの片割れを含む文字列（UTF-8 にできないので、生成しない）。初期値と違う state を拾う
  * renderer の snapshot は、Suspense などのルールと同じ関数にあるので、この oracle では受け持たない
- * （振る舞いは 100 文字のルールで確かめる）。storage: "store" の view と、
- * コマンドから開いた modal の custom_id。収まるかの判定そのものの境界は、大きさの上限が 100 文字を
- * 超える操作で両方を認めるので、ちょうど 100 文字の前後は 100 文字のルールでだけ確かめる。
+ * （振る舞いは 100 文字のルールで確かめる）。store の compare-and-set による同時の操作の競合と、
+ * Durable Object の ttlMs による削除（操作は 1 つずつ順に送る）。modal の入力値と schema の検証。
+ * inline の custom_id に収まるかの判定そのものの境界は、大きさの上限が 100 文字を超える操作で両方を
+ * 認めるので、ちょうど 100 文字の前後は 100 文字のルールでだけ確かめる。
  */
 import fc from "fast-check";
 import { differs, type Observation, oracleProperty, pass, violation } from "@tanstack/oracles";
-import { describe } from "vite-plus/test";
+import { describe, vi } from "vite-plus/test";
+import { createDurableObjectStateStore, DisactStateObject } from "../cloudflare/index.ts";
 import type { JsonValue } from "../core/json.ts";
-import { ActionRow, Button, defineView, TextDisplay, useState } from "../index.ts";
-import { decodeCustomId, renderView } from "../testing/index.ts";
+import {
+  ActionRow,
+  Button,
+  createMemoryStateStore,
+  defineCommand,
+  defineModal,
+  defineView,
+  Modal,
+  type StateStore,
+  TextDisplay,
+  TextInputField,
+  useState,
+} from "../index.ts";
+import { decodeCustomId, renderCommand, renderView } from "../testing/index.ts";
+import { decodeCommandModalCustomId } from "./custom-id.ts";
+
+// Durable Object の store を Node で動かす。DurableObject の基底クラスは ctx を持つだけにし、
+// ctx.storage はメモリ上の Map で置き換える（下の durableObjectStore）
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    readonly ctx: unknown;
+    constructor(ctx: unknown) {
+      this.ctx = ctx;
+    }
+  },
+}));
 
 /** history で使う JSON の値。オブジェクトの値には undefined を許す（型の JsonCompatible と同じ） */
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json | undefined };
@@ -72,7 +134,14 @@ interface Step {
   readonly value: Json;
 }
 
+/**
+ * view の props と state の保存先。inline は custom_id、memory は createMemoryStateStore、
+ * durable-object は createDurableObjectStateStore に保存する
+ */
+type Storage = "inline" | "memory" | "durable-object";
+
 interface History {
+  readonly storage: Storage;
   /** ルートの 1 つ目の state の初期値になる props の値 */
   readonly init: Json;
   /** state には使わない props の値 */
@@ -91,7 +160,11 @@ const MAX_CUSTOM_ID = 100;
 // ---------------------------------------------------------------------------
 
 // 文字列は binary の単位で作る。サロゲートの片割れは UTF-8 にできないので、確かめない範囲として除く
-const stringArb = fc.string({ unit: "binary", maxLength: 4 });
+// 長い文字列もときどき作る。inline の view では収まらず、store の view では保存できる大きさ
+const stringArb = fc.oneof(
+  { weight: 9, arbitrary: fc.string({ unit: "binary", maxLength: 4 }) },
+  { weight: 1, arbitrary: fc.string({ unit: "binary", minLength: 60, maxLength: 120 }) },
+);
 const keyArb = fc.constantFrom("a", "b", "k", "0", "1", "01", "__proto__", "constructor");
 // JSON の数値は有限の double。-0 と、2^53 を超える整数も入る
 const numberArb = fc.oneof(fc.integer(), fc.double({ noNaN: true, noDefaultInfinity: true }));
@@ -116,6 +189,7 @@ const { json: jsonArb }: { json: fc.Arbitrary<Json> } = fc.letrec<{ json: Json; 
 const childKeyArb: fc.Arbitrary<string> = fc.constantFrom("0", "01", "7", "x", "a/b", "キー");
 
 const historyArb: fc.Arbitrary<History> = fc.record({
+  storage: fc.constantFrom<Storage>("inline", "memory", "durable-object"),
   init: jsonArb,
   extra: jsonArb,
   keys: fc.uniqueArray(childKeyArb, { maxLength: 3 }),
@@ -190,7 +264,9 @@ interface Expected {
     readonly states: readonly (Json | undefined)[];
     /** 初期値と違う state の値（custom_id に入るもの） */
     readonly saved: readonly string[];
-    /** custom_id の長さの上限が 100 文字以内か */
+    /** inline の view で、custom_id の長さの上限が 100 文字以内か */
+    readonly inlineFits: boolean;
+    /** 必ず保存できるか（store の view か、inline で上限が 100 文字以内） */
     readonly surelyFits: boolean;
   }[];
 }
@@ -222,7 +298,9 @@ const model = (plan: History): Expected => {
       props,
       states: [...states],
       saved: savedSlots.map((slot) => canonical(states[slot])).sort(),
-      surelyFits: idBound <= MAX_CUSTOM_ID,
+      inlineFits: idBound <= MAX_CUSTOM_ID,
+      // store の view は custom_id に参照だけを入れるので、値の大きさによらず保存できる
+      surelyFits: plan.storage !== "inline" || idBound <= MAX_CUSTOM_ID,
     };
   };
   renders.push(snapshot());
@@ -261,32 +339,73 @@ const Child = (props: { readonly slot: number }) => {
   return <Button onClick={() => setValue(pending)}>{`set-${props.slot}`}</Button>;
 };
 
-const RoundTrip = defineView(
-  VIEW_NAME,
-  (props: {
-    readonly init: JsonValue;
-    readonly extra: JsonValue;
-    readonly keys: readonly string[];
-  }) => {
-    seen = { props: structuredClone(props), states: [] };
-    const [a, setA] = useState<JsonValue>(props.init);
-    const [b, setB] = useState<JsonValue>(null);
-    record(0, a);
-    record(1, b);
-    return (
-      <>
-        <TextDisplay>rt</TextDisplay>
-        <ActionRow>
-          <Button onClick={() => setA(pending)}>set-0</Button>
-          <Button onClick={() => setB(pending)}>set-1</Button>
-          {props.keys.map((key, i) => (
-            <Child key={key} slot={2 + i} />
-          ))}
-        </ActionRow>
-      </>
-    );
-  },
-);
+const RoundTripComponent = (props: {
+  readonly init: JsonValue;
+  readonly extra: JsonValue;
+  readonly keys: readonly string[];
+}) => {
+  seen = { props: structuredClone(props), states: [] };
+  const [a, setA] = useState<JsonValue>(props.init);
+  const [b, setB] = useState<JsonValue>(null);
+  record(0, a);
+  record(1, b);
+  return (
+    <>
+      <TextDisplay>rt</TextDisplay>
+      <ActionRow>
+        <Button onClick={() => setA(pending)}>set-0</Button>
+        <Button onClick={() => setB(pending)}>set-1</Button>
+        {props.keys.map((key, i) => (
+          <Child key={key} slot={2 + i} />
+        ))}
+      </ActionRow>
+    </>
+  );
+};
+
+/** 同じ描画関数を、保存先だけ変えて定義する */
+const views = {
+  inline: defineView({ name: VIEW_NAME, version: VIEW_VERSION }, RoundTripComponent),
+  store: defineView(
+    { name: VIEW_NAME, version: VIEW_VERSION, storage: "store" },
+    RoundTripComponent,
+  ),
+};
+
+/**
+ * createDurableObjectStateStore に渡す namespace。instance ID ごとに DisactStateObject を 1 つ作り、
+ * ctx.storage は Durable Object と同じく、値を複製して保存し、複製して返す Map にする
+ */
+const durableObjectStore = (): StateStore => {
+  const objects = new Map<string, DisactStateObject>();
+  const getByName = (name: string): DisactStateObject => {
+    const existing = objects.get(name);
+    if (existing !== undefined) return existing;
+    const data = new Map<string, unknown>();
+    const storage = {
+      get: async (key: string) => structuredClone(data.get(key)),
+      put: async (key: string, value: unknown) => void data.set(key, structuredClone(value)),
+      setAlarm: async () => {},
+      deleteAll: async () => data.clear(),
+    };
+    // 基底クラスは vi.mock で ctx を持つだけにしている
+    const created = new (DisactStateObject as unknown as new (ctx: unknown) => DisactStateObject)({
+      storage,
+    });
+    objects.set(name, created);
+    return created;
+  };
+  return createDurableObjectStateStore({ getByName } as unknown as Parameters<
+    typeof createDurableObjectStateStore
+  >[0]);
+};
+
+const storeOf = (storage: Storage): StateStore | undefined =>
+  storage === "memory"
+    ? createMemoryStateStore()
+    : storage === "durable-object"
+      ? durableObjectStore()
+      : undefined;
 
 /** 直近の描画で view が見た値。描画されていなければ空 */
 const lastSeen = (): { props: unknown; states: unknown[] } => seen ?? { props: null, states: [] };
@@ -300,28 +419,42 @@ const collectCustomIds = (value: unknown): string[] => {
   );
 };
 
-/** custom_id を、長さと decodeCustomId で読めた中身として記録する */
-const describeIds = (message: unknown) =>
-  collectCustomIds(message).map((id) => {
-    const data = decodeCustomId(id);
-    return {
-      length: Array.from(id).length,
-      decoded:
-        data === undefined
-          ? null
-          : {
-              view: data.view,
-              version: data.version,
-              props: data.payload.kind === "inline" ? data.payload.snapshot.props : null,
-              saved:
-                data.payload.kind === "inline"
-                  ? Object.values(data.payload.snapshot.state).flatMap((states) =>
-                      Object.values(states),
-                    )
-                  : null,
-            },
-    };
-  });
+/** snapshot の state を、値だけの並びにする */
+const savedValues = (state: Record<string, Record<string, unknown>>): unknown[] =>
+  Object.values(state).flatMap((states) => Object.values(states));
+
+/**
+ * custom_id を、長さと decodeCustomId で読めた中身として記録する。
+ * store の参照なら、その instance ID で store から読んだ props と state を中身にする。
+ * instance ID は毎回違う乱数なので、history の中で何番目に出てきたものかで記録する
+ */
+const describeIds = async (
+  message: unknown,
+  store: StateStore | undefined,
+  ordinal: (instanceId: string) => number,
+) =>
+  Promise.all(
+    collectCustomIds(message).map(async (id) => {
+      const data = decodeCustomId(id);
+      if (data === undefined) return { length: Array.from(id).length, decoded: null };
+      const { view, version, payload } = data;
+      const snapshot =
+        payload.kind === "inline"
+          ? payload.snapshot
+          : (await store?.load(payload.instanceId))?.snapshot;
+      return {
+        length: Array.from(id).length,
+        decoded: {
+          view,
+          version,
+          kind: payload.kind,
+          instance: payload.kind === "ref" ? ordinal(payload.instanceId) : null,
+          props: snapshot === undefined ? null : structuredClone(snapshot.props),
+          saved: snapshot === undefined ? null : structuredClone(savedValues(snapshot.state)),
+        },
+      };
+    }),
+  );
 
 const TOO_BIG = "custom_id に収まりません";
 
@@ -331,12 +464,21 @@ const driver = async (
 ): Promise<void> => {
   const errors: string[] = [];
   seen = undefined;
+  const store = storeOf(plan.storage);
+  const instances: string[] = [];
+  const ordinal = (instanceId: string): number => {
+    if (!instances.includes(instanceId)) instances.push(instanceId);
+    return instances.indexOf(instanceId);
+  };
   let result: Awaited<ReturnType<typeof renderView>>;
   try {
     result = await renderView(
-      RoundTrip,
+      plan.storage === "inline" ? views.inline : views.store,
       { init: asJsonValue(plan.init), extra: asJsonValue(plan.extra), keys: plan.keys },
-      { onError: (error) => errors.push(error instanceof Error ? error.message : String(error)) },
+      {
+        ...(store === undefined ? {} : { store }),
+        onError: (error) => errors.push(error instanceof Error ? error.message : String(error)),
+      },
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -346,7 +488,7 @@ const driver = async (
   const { screen, user } = result;
   observe("outcome", { step: 0, kind: "ok" });
   observe("render", { step: 0, ...lastSeen() });
-  observe("ids", { step: 0, ids: describeIds(screen.message) });
+  observe("ids", { step: 0, ids: await describeIds(screen.message, store, ordinal) });
   for (const [index, step] of plan.steps.entries()) {
     const ephemeralsBefore = screen.ephemerals().length;
     const errorsBefore = errors.length;
@@ -367,7 +509,7 @@ const driver = async (
     // 収まらなかった操作の後は、メッセージが前の状態のまま残る。その先は約束がないので止める
     if (kind !== "ok") return;
     observe("render", { step: index + 1, ...lastSeen() });
-    observe("ids", { step: index + 1, ids: describeIds(screen.message) });
+    observe("ids", { step: index + 1, ids: await describeIds(screen.message, store, ordinal) });
   }
 };
 
@@ -429,15 +571,23 @@ const checkRoundTrip = (plan: History, trace: readonly Observation[], expected: 
 };
 
 /** 100 文字のルール */
-const checkCustomIds = (_plan: History, trace: readonly Observation[], expected: Expected) => {
+const checkCustomIds = (plan: History, trace: readonly Observation[], expected: Expected) => {
   const law = "100 文字";
   const all = valuesAt(trace, "ids") as {
     step: number;
     ids: {
       length: number;
-      decoded: { view: string; version: string; props: Json; saved: Json[] | null } | null;
+      decoded: {
+        view: string;
+        version: string;
+        kind: string;
+        instance: number | null;
+        props: Json | null;
+        saved: Json[] | null;
+      } | null;
     }[];
   }[];
+  const kind = plan.storage === "inline" ? "inline" : "ref";
   for (const { step, ids } of all) {
     const owed = expected.renders[step];
     if (owed === undefined) return violation("ids", "history にない描画がある", law);
@@ -458,13 +608,28 @@ const checkCustomIds = (_plan: History, trace: readonly Observation[], expected:
           : {
               view: id.decoded.view,
               version: id.decoded.version,
-              props: stored(id.decoded.props),
-              saved: (id.decoded.saved ?? []).map((value) => canonical(stored(value))).sort(),
+              kind: id.decoded.kind,
+              props: id.decoded.props === null ? null : stored(id.decoded.props),
+              saved:
+                id.decoded.saved === null
+                  ? null
+                  : id.decoded.saved.map((value) => canonical(stored(value))).sort(),
             },
-        { view: VIEW_NAME, version: VIEW_VERSION, props: owed.props, saved: owed.saved },
-        `操作 ${step} の後の custom_id を decodeCustomId で読んだ中身`,
+        { view: VIEW_NAME, version: VIEW_VERSION, kind, props: owed.props, saved: owed.saved },
+        kind === "inline"
+          ? `操作 ${step} の後の custom_id を decodeCustomId で読んだ中身`
+          : `操作 ${step} の後の custom_id が指す store の中身`,
       );
       if (verdict !== undefined) return verdict;
+      // store の view は、メッセージ 1 つにつき store の場所を 1 つ使う。どの custom_id も最初の場所を指す
+      if (kind === "ref" && id.decoded?.instance !== 0) {
+        return violation(
+          "ids",
+          `操作 ${step} の後の custom_id が、最初と別の store の場所を指している`,
+          law,
+          { actual: id.decoded?.instance, expected: 0 },
+        );
+      }
     }
   }
   return pass;
@@ -506,6 +671,13 @@ const reachedStates = (plan: History, trace: readonly Observation[]): string[] =
     states.push("整数の形の key の子");
   }
   if (outcomes.some((o) => o.kind === "too-big")) states.push("収まらない");
+  if (plan.storage !== "inline" && plan.steps.some((_, i) => okSteps.has(i + 1))) {
+    states.push(plan.storage === "memory" ? "memory の store" : "Durable Object の store");
+    const { renders } = model(plan);
+    if (renders.some((render, step) => okSteps.has(step) && !render.inlineFits)) {
+      states.push("custom_id に収まらない値を store に保存");
+    }
+  }
   return states;
 };
 
@@ -515,11 +687,58 @@ const reachedStates = (plan: History, trace: readonly Observation[]): string[] =
 
 const roundTripHistories = {
   arbitrary: historyArb,
-  runs: 40,
+  runs: 60,
   fixedSeeds: [20261214],
-  states: ["props に undefined", "state に undefined", "初期値に戻す", "整数の形の key の子"],
+  states: [
+    "props に undefined",
+    "state に undefined",
+    "初期値に戻す",
+    "整数の形の key の子",
+    "memory の store",
+    "Durable Object の store",
+    "custom_id に収まらない値を store に保存",
+  ],
   measured: ["収まらない"],
   constructed: [
+    {
+      name: "custom_id に収まらない大きさの state を store に保存する",
+      enters: ["memory の store", "custom_id に収まらない値を store に保存"],
+      build: (h: History): History => ({
+        ...h,
+        storage: "memory",
+        init: null,
+        extra: null,
+        keys: ["x"],
+        steps: [
+          { slot: 2, value: "あ".repeat(120) },
+          { slot: 1, value: { a: "x".repeat(80), b: undefined } },
+          { slot: 2, value: null },
+        ],
+      }),
+    },
+    {
+      name: "Durable Object に undefined のプロパティと大きな値を保存する",
+      enters: [
+        "Durable Object の store",
+        "props に undefined",
+        "state に undefined",
+        "初期値に戻す",
+        "custom_id に収まらない値を store に保存",
+      ],
+      build: (h: History): History => ({
+        ...h,
+        storage: "durable-object",
+        init: { a: undefined, b: "い".repeat(100) },
+        extra: null,
+        keys: ["01"],
+        steps: [
+          { slot: 0, value: 1 },
+          { slot: 2, value: { k: undefined } },
+          { slot: 0, value: { a: undefined, b: "い".repeat(100) } },
+          { slot: 1, value: true },
+        ],
+      }),
+    },
     {
       name: "props に undefined のプロパティ",
       enters: ["props に undefined"],
@@ -598,11 +817,11 @@ describe("custom_id への保存と読み戻し", () => {
     id: "custom-id-round-trip",
     law: {
       statement:
-        "JSON として保存できるどんな props と、どんな setState の並びでも、各操作の後に view が見る props と state は、その値を JSON として保存した値と等しい。値が undefined のプロパティは無いものとして扱い、オブジェクトのキーの順番は保存しない。",
+        "JSON として保存できるどんな props と、どんな setState の並びでも、どの保存先（custom_id、メモリの store、Durable Object の store）でも、各操作の後に view が見る props と state は、その値を JSON として保存した値と等しい。値が undefined のプロパティは無いものとして扱い、オブジェクトのキーの順番は保存しない。store の view は値の大きさによらず保存できる。",
       authority:
-        "README.md「custom_id（または外部のストア）に保存した props と state からメッセージを描画し直して」; docs/guide/02-state.md「state は interaction をまたいで保存され」「JSON として保存できる値」; src/core/json.ts「undefined のプロパティは JSON 化で消えるだけなので許す」; Decision by elecdeer (GitHub elecdeer), 2026-12-14: オブジェクトのキーの順番は保存しない",
+        "README.md「custom_id（または外部のストア）に保存した props と state からメッセージを描画し直して」; docs/guide/02-state.md「state は interaction をまたいで保存され」「JSON として保存できる値」「state の量の制限はストアしだいです」; src/core/json.ts「undefined のプロパティは JSON 化で消えるだけなので許す」; Decision by elecdeer (GitHub elecdeer), 2026-12-14: オブジェクトのキーの順番は保存しない",
       limits:
-        '-0 と 0 は区別しない。サロゲートの片割れを含む文字列は作らない。storage: "store" の view は確かめない。大きさの上限が 100 文字を超えうる操作では「収まらない」エラーも認め、その後の操作は確かめない。',
+        "-0 と 0 は区別しない。サロゲートの片割れを含む文字列は作らない。inline の view で大きさの上限が 100 文字を超えうる操作では「収まらない」エラーも認め、その後の操作は確かめない。store の同時の操作の競合と ttlMs による削除は確かめない。",
     },
     histories: roundTripHistories,
     resolve,
@@ -613,7 +832,10 @@ describe("custom_id への保存と読み戻し", () => {
     owns: [
       "src/runtime/custom-id.ts#encodeCustomId",
       "src/runtime/custom-id.ts#decodeCustomId",
+      "src/runtime/custom-id.ts#parseSnapshot",
       "src/core/json.ts#jsonEqual",
+      "src/runtime/store.ts#createMemoryStateStore",
+      "src/cloudflare/index.ts#createDurableObjectStateStore",
     ],
     calibrations: [
       {
@@ -645,11 +867,11 @@ describe("custom_id への保存と読み戻し", () => {
     id: "custom-id-length",
     law: {
       statement:
-        "描画に成功したどの view でも、出てくる custom_id はすべて 100 コードポイント以内で、decodeCustomId で同じ view 名、バージョン、props と、初期値と違う state の値が読める。",
+        "描画に成功したどの view でも、出てくる custom_id はすべて 100 コードポイント以内で、同じ view 名、バージョン、props と、初期値と違う state の値が読める。inline の view では decodeCustomId で custom_id から読み、store の view では、どの custom_id もメッセージを最初に描画したときと同じ store の場所を指し、そこから読む。",
       authority:
-        "docs/guide/02-state.md「custom_id は 100 文字までです」「初期値と同じ値の state を保存しません」; docs/design.md「Discord は custom_id の 100 文字の上限をコードポイントで数え」",
+        "docs/guide/02-state.md「custom_id は 100 文字までです」「初期値と同じ値の state を保存しません」「custom_id には参照だけを入れます」; docs/design.md「Discord は custom_id の 100 文字の上限をコードポイントで数え」; src/cloudflare/index.ts DisactStateObject の JSDoc「メッセージ 1 つにつき 1 つ使う」",
       limits:
-        'state がどの位置とフックの番号で保存されるかは確かめず、初期値と違う state の値の集まりだけを比べる。-0 と 0 は区別しない。storage: "store" の view は確かめない。',
+        "state がどの位置とフックの番号で保存されるかは確かめず、初期値と違う state の値の集まりだけを比べる。-0 と 0 は区別しない。instance ID の値そのものは確かめず、同じ場所を指すかだけを比べる。",
     },
     histories: roundTripHistories,
     resolve,
@@ -660,7 +882,10 @@ describe("custom_id への保存と読み戻し", () => {
     owns: [
       "src/runtime/custom-id.ts#encodeCustomId",
       "src/runtime/custom-id.ts#decodeCustomId",
+      "src/runtime/custom-id.ts#parseSnapshot",
       "src/core/json.ts#jsonEqual",
+      "src/runtime/store.ts#createMemoryStateStore",
+      "src/cloudflare/index.ts#createDurableObjectStateStore",
     ],
     calibrations: [
       {
@@ -738,7 +963,18 @@ const decodeUnitArb = fc.oneof(
   fc.string({ unit: "binary", minLength: 1, maxLength: 1 }),
 );
 const decodeArb: fc.Arbitrary<DecodeHistory> = fc.record({
-  prefix: fc.constantFrom("", "d3i:", "d3r:", "d3c:", "d2:", "d3i:rt:0", "d3r:rt:0", "x3i:rt:0"),
+  prefix: fc.constantFrom(
+    "",
+    "d3i:",
+    "d3r:",
+    "d3c:",
+    "d3c:ask:",
+    "d3c:感想:",
+    "d2:",
+    "d3i:rt:0",
+    "d3r:rt:0",
+    "x3i:rt:0",
+  ),
   body: fc.string({ unit: decodeUnitArb, maxLength: 40 }),
 });
 
@@ -826,6 +1062,416 @@ describe("decodeCustomId", () => {
         name: "disact の形でない文字列を読めたことにする",
         law: "読み取り",
         history: { constructed: "disact の形でない文字列" },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === "result" ? { ...o, value: { threw: false, undefined: false } } : o,
+          ),
+      },
+    ],
+  });
+});
+
+// ---------------------------------------------------------------------------
+// コマンドから開いた modal
+// ---------------------------------------------------------------------------
+
+/** openModal に渡す props と、modal を開くコマンドの名前 */
+interface ModalHistory {
+  readonly command: string;
+  readonly props: { readonly [key: string]: Json | undefined };
+}
+
+// Discord のコマンド名は 1〜32 文字で、漢字なども使える。":" は使えない
+const commandNameArb = fc.constantFrom(
+  "ask",
+  "a",
+  "感想",
+  "a-b_c",
+  "x".repeat(32),
+  "長".repeat(32),
+);
+const modalHistoryArb: fc.Arbitrary<ModalHistory> = fc.record({
+  command: commandNameArb,
+  props: fc.dictionary(keyArb, fc.option(jsonArb, { nil: undefined, freq: 4 }), {
+    maxKeys: 3,
+    noNullPrototype: true,
+  }),
+});
+
+interface ExpectedModal {
+  /** onSubmit が受け取る props（JSON として保存した値） */
+  readonly props: Json | undefined;
+  /** custom_id の長さの上限が 100 文字以内か */
+  readonly surelyFits: boolean;
+}
+
+/** `d3c:<command>:<props>` の長さの上限。props は CBOR を 1 文字 15 ビットに詰める */
+const modalModel = (plan: ModalHistory): ExpectedModal => {
+  const props = stored(plan.props);
+  const bound = 4 + Array.from(plan.command).length + 1 + Math.ceil((cborBound(props) * 8) / 15);
+  return { props, surelyFits: bound <= MAX_CUSTOM_ID };
+};
+
+/** onSubmit が受け取った props。onSubmit が写し取る */
+let submitted: { props: unknown } | undefined;
+/** onSubmit が写し取った値。onSubmit の中で代入されるので、関数で読む */
+const lastSubmitted = (): { props: unknown } | undefined => submitted;
+
+const PropsModal = defineModal<{ readonly [key: string]: JsonValue }, { text: string }>(
+  "oracle",
+  (_, fields) => (
+    <Modal title="oracle">
+      <TextInputField field={fields.text} label="text" />
+    </Modal>
+  ),
+);
+const Submitted = defineView("submitted", () => <TextDisplay>submitted</TextDisplay>);
+
+const modalDriver = async (
+  plan: ModalHistory,
+  observe: (checkpoint: string, value: unknown) => void,
+): Promise<void> => {
+  const errors: string[] = [];
+  submitted = undefined;
+  const commands = {
+    [plan.command]: defineCommand({
+      modal: PropsModal,
+      // history の props は JSON として保存できる値（値が undefined のプロパティを含む）
+      handle: (_, { openModal }) => openModal(plan.props as { [key: string]: JsonValue }),
+      onSubmit: (_values, props, { reply }) => {
+        submitted = { props: structuredClone(props) };
+        return reply(Submitted, {});
+      },
+    }),
+  };
+  let result: Awaited<ReturnType<typeof renderCommand>>;
+  try {
+    result = await renderCommand(plan.command, {
+      views: [Submitted],
+      commands,
+      onError: (error) => errors.push(error instanceof Error ? error.message : String(error)),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    observe("open", { kind: message.includes(TOO_BIG) ? "too-big" : "threw", message });
+    return;
+  }
+  const { screen, user } = result;
+  const customId = screen.modal?.custom_id;
+  if (customId === undefined) {
+    observe("open", { kind: "no-modal", errors, ephemerals: screen.ephemerals() });
+    return;
+  }
+  observe("open", { kind: "ok" });
+  const decoded = decodeCommandModalCustomId(customId);
+  observe("id", {
+    length: Array.from(customId).length,
+    decoded:
+      decoded === undefined
+        ? null
+        : { command: decoded.command, props: structuredClone(decoded.props) },
+  });
+  const errorsBefore = errors.length;
+  await user.submitModal({ text: "v" });
+  const received = lastSubmitted();
+  observe("submit", {
+    ephemerals: screen.ephemerals(),
+    errors: errors.slice(errorsBefore),
+    props: received === undefined ? null : received.props,
+    called: received !== undefined,
+  });
+};
+
+/** コマンドの modal の保存と読み戻しのルール */
+const checkModalRoundTrip = (
+  _plan: ModalHistory,
+  trace: readonly Observation[],
+  expected: ExpectedModal,
+) => {
+  const law = "コマンドの modal の保存と読み戻し";
+  const open = trace.find((o) => o.checkpoint === "open")?.value as { kind: string } | undefined;
+  if (open === undefined) return violation("open", "modal を開いた結果が記録されていない", law);
+  const allowed = expected.surelyFits ? ["ok"] : ["ok", "too-big"];
+  if (!allowed.includes(open.kind)) {
+    return violation("open", `modal を開いた結果が ${allowed.join(" か ")} でない`, law, {
+      actual: open,
+      expected: allowed,
+    });
+  }
+  if (open.kind !== "ok") return pass;
+  const submit = trace.find((o) => o.checkpoint === "submit")?.value as
+    | { ephemerals: string[]; errors: string[]; props: Json; called: boolean }
+    | undefined;
+  if (submit === undefined) return violation("submit", "送信の結果が記録されていない", law);
+  return (
+    differs(
+      "submit",
+      law,
+      { called: submit.called, ephemerals: submit.ephemerals, errors: submit.errors },
+      { called: true, ephemerals: [], errors: [] },
+      "送信で onSubmit が呼ばれ、期限切れやエラーにならない",
+    ) ??
+    differs("submit", law, stored(submit.props), expected.props, "onSubmit が受け取った props") ??
+    pass
+  );
+};
+
+/** コマンドの modal の 100 文字のルール */
+const checkModalCustomId = (
+  plan: ModalHistory,
+  trace: readonly Observation[],
+  expected: ExpectedModal,
+) => {
+  const law = "コマンドの modal の 100 文字";
+  const id = trace.find((o) => o.checkpoint === "id")?.value as
+    | { length: number; decoded: { command: string; props: Json } | null }
+    | undefined;
+  if (id === undefined) return pass;
+  if (id.length > MAX_CUSTOM_ID) {
+    return violation("id", `modal の custom_id が ${id.length} 文字`, law, {
+      actual: id.length,
+      expected: `<= ${MAX_CUSTOM_ID}`,
+    });
+  }
+  return (
+    differs(
+      "id",
+      law,
+      id.decoded === null ? null : { command: id.decoded.command, props: stored(id.decoded.props) },
+      { command: plan.command, props: expected.props },
+      "modal の custom_id を decodeCommandModalCustomId で読んだ中身",
+    ) ?? pass
+  );
+};
+
+/** history が通った状態 */
+const reachedModalStates = (plan: ModalHistory, trace: readonly Observation[]): string[] => {
+  const open = trace.find((o) => o.checkpoint === "open")?.value as { kind: string } | undefined;
+  const states: string[] = [];
+  if (open?.kind === "too-big") states.push("収まらない");
+  if (open?.kind !== "ok") return states;
+  if (Object.values(plan.props).some((value) => value === undefined)) {
+    states.push("props に undefined");
+  }
+  // \w は ASCII の英数字と _ だけに一致する
+  if (/[^\w-]/u.test(plan.command)) states.push("漢字のコマンド名");
+  return states;
+};
+
+const modalHistories = {
+  arbitrary: modalHistoryArb,
+  runs: 60,
+  fixedSeeds: [20261220],
+  states: ["props に undefined", "漢字のコマンド名"],
+  measured: ["収まらない"],
+  constructed: [
+    {
+      name: "props に undefined のプロパティ",
+      enters: ["props に undefined"],
+      build: (h: ModalHistory): ModalHistory => ({
+        ...h,
+        command: "ask",
+        props: { a: "大", b: undefined },
+      }),
+    },
+    {
+      name: "漢字のコマンド名と入れ子の undefined",
+      enters: ["漢字のコマンド名"],
+      build: (h: ModalHistory): ModalHistory => ({
+        ...h,
+        command: "感想",
+        props: { k: { a: undefined, b: [1, -0] } },
+      }),
+    },
+  ],
+};
+
+describe("コマンドから開いた modal の custom_id", () => {
+  oracleProperty({
+    id: "command-modal-round-trip",
+    law: {
+      statement:
+        "JSON として保存できるどんな props でも、openModal で開いた modal を送信すると、onSubmit はその props を JSON として保存した値で受け取り、期限切れにならない。値が undefined のプロパティは無いものとして扱い、オブジェクトのキーの順番は保存しない。",
+      authority:
+        "docs/guide/06-modal.md「`onSubmit` は、submit された値と `openModal` に渡した props を受け取り」「custom_id は 100 文字までなので、props は小さな値にしてください（収まらなければエラー）」; src/runtime/command.ts「props は submit のときに onSubmit に渡る」「props は JSON として保存できる小さな値にする」; Decision by elecdeer (GitHub elecdeer), 2026-12-14: オブジェクトのキーの順番は保存しない",
+      limits:
+        "-0 と 0 は区別しない。サロゲートの片割れを含む文字列は作らない。大きさの上限が 100 文字を超えうる props では「収まらない」エラーも認める。modal の入力値と schema の検証は確かめない。",
+    },
+    histories: modalHistories,
+    model: modalModel,
+    driver: modalDriver,
+    reached: reachedModalStates,
+    check: checkModalRoundTrip,
+    owns: [
+      "src/runtime/custom-id.ts#encodeCommandModalCustomId",
+      "src/runtime/custom-id.ts#decodeCommandModalCustomId",
+    ],
+    calibrations: [
+      {
+        name: "送信が期限切れになる",
+        law: "コマンドの modal の保存と読み戻し",
+        history: { constructed: "props に undefined のプロパティ" },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === "submit"
+              ? {
+                  ...o,
+                  value: {
+                    ...(o.value as object),
+                    called: false,
+                    ephemerals: ["このメッセージの操作は期限切れです"],
+                  },
+                }
+              : o,
+          ),
+      },
+      {
+        name: "onSubmit が別の props を受け取る",
+        law: "コマンドの modal の保存と読み戻し",
+        history: { constructed: "漢字のコマンド名と入れ子の undefined" },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === "submit"
+              ? { ...o, value: { ...(o.value as object), props: { k: "壊れた値" } } }
+              : o,
+          ),
+      },
+    ],
+  });
+
+  oracleProperty({
+    id: "command-modal-custom-id-length",
+    law: {
+      statement:
+        "openModal で開けたどの modal でも、custom_id は 100 コードポイント以内で、decodeCommandModalCustomId でコマンド名と、props を JSON として保存した値が読める。",
+      authority:
+        "docs/guide/06-modal.md「custom_id は 100 文字までなので」; docs/design.md「modal の custom_id にはコマンド名と props を入れる（`d3c:<command>:<props>`。props は CBOR を base32768 にしたもの）」; docs/design.md「Discord は custom_id の 100 文字の上限をコードポイントで数え」",
+      limits: "-0 と 0 は区別しない。",
+    },
+    histories: modalHistories,
+    model: modalModel,
+    driver: modalDriver,
+    reached: reachedModalStates,
+    check: checkModalCustomId,
+    owns: [
+      "src/runtime/custom-id.ts#encodeCommandModalCustomId",
+      "src/runtime/custom-id.ts#decodeCommandModalCustomId",
+    ],
+    calibrations: [
+      {
+        name: "101 文字の custom_id",
+        law: "コマンドの modal の 100 文字",
+        history: { constructed: "漢字のコマンド名と入れ子の undefined" },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === "id" ? { ...o, value: { ...(o.value as object), length: 101 } } : o,
+          ),
+      },
+      {
+        name: "別のコマンド名が読める",
+        law: "コマンドの modal の 100 文字",
+        history: { constructed: "props に undefined のプロパティ" },
+        corrupt: (trace) =>
+          trace.map((o) => {
+            if (o.checkpoint !== "id") return o;
+            const value = o.value as { decoded: { props: Json } | null };
+            return {
+              ...o,
+              value: {
+                ...value,
+                decoded: value.decoded === null ? null : { ...value.decoded, command: "other" },
+              },
+            };
+          }),
+      },
+    ],
+  });
+});
+
+/** decodeCommandModalCustomId の読み取りのルールで、d3c: で始まるか */
+const isCommandModalForm = (text: string): boolean => text.startsWith("d3c:");
+
+describe("decodeCommandModalCustomId", () => {
+  oracleProperty({
+    id: "decode-command-modal-custom-id-total",
+    law: {
+      statement:
+        "どんな文字列を渡しても decodeCommandModalCustomId は例外を投げず、d3c: で始まらなければ undefined を返す。",
+      authority:
+        "src/runtime/custom-id.ts decodeCommandModalCustomId の JSDoc「その形でなければ undefined を返す」と、encodeCommandModalCustomId の JSDoc の形式 `d3c:<command>:<props>`",
+      limits:
+        "d3c: で始まる文字列では、何が返るかは確かめない（例外を投げないことだけを確かめる）。",
+    },
+    histories: {
+      arbitrary: decodeArb,
+      runs: 300,
+      fixedSeeds: [20261220],
+      states: ["コマンドの modal の形", "コマンドの modal の形でない"],
+      constructed: [
+        {
+          name: "コマンドの modal の形の壊れた文字列",
+          enters: ["コマンドの modal の形"],
+          build: (h: DecodeHistory): DecodeHistory => ({ ...h, prefix: "d3c:感想:" }),
+        },
+        {
+          name: "view の custom_id の形の文字列",
+          enters: ["コマンドの modal の形でない"],
+          build: (h: DecodeHistory): DecodeHistory => ({ ...h, prefix: "d3i:rt:0" }),
+        },
+      ],
+    },
+    model: (plan) => ({ form: isCommandModalForm(plan.prefix + plan.body) }),
+    driver: (plan, observe) => {
+      const text = plan.prefix + plan.body;
+      observe(
+        "reach",
+        isCommandModalForm(text) ? "コマンドの modal の形" : "コマンドの modal の形でない",
+      );
+      try {
+        const data = decodeCommandModalCustomId(text);
+        observe("result", { threw: false, undefined: data === undefined });
+      } catch (error) {
+        observe("result", {
+          threw: true,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+    check: (_plan, trace, expected) => {
+      const law = "コマンドの modal の読み取り";
+      const result = trace.find((o) => o.checkpoint === "result")?.value as
+        | { threw: boolean; undefined?: boolean }
+        | undefined;
+      if (result === undefined) return violation("result", "結果が記録されていない", law);
+      return (
+        differs("result", law, result.threw, false, "decodeCommandModalCustomId が例外を投げた") ??
+        (expected.form
+          ? undefined
+          : differs(
+              "result",
+              law,
+              result.undefined,
+              true,
+              "コマンドの modal の形でないのに undefined でない",
+            )) ??
+        pass
+      );
+    },
+    owns: ["src/runtime/custom-id.ts#decodeCommandModalCustomId"],
+    calibrations: [
+      {
+        name: "例外を投げる",
+        law: "コマンドの modal の読み取り",
+        history: { constructed: "コマンドの modal の形の壊れた文字列" },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === "result" ? { ...o, value: { threw: true, message: "x" } } : o,
+          ),
+      },
+      {
+        name: "形でない文字列を読めたことにする",
+        law: "コマンドの modal の読み取り",
+        history: { constructed: "view の custom_id の形の文字列" },
         corrupt: (trace) =>
           trace.map((o) =>
             o.checkpoint === "result" ? { ...o, value: { threw: false, undefined: false } } : o,
