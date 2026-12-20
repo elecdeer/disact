@@ -156,6 +156,16 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
   };
 
   /**
+   * 位置とその下にあるコンポーネントの state を捨てる。
+   */
+  const unmountUnder = (path: NodePath): void => {
+    const prefix = path.map((segment) => segment.id).join("/");
+    for (const key of fibers.keys()) {
+      if (key === prefix || key.startsWith(`${prefix}/`)) fibers.delete(key);
+    }
+  };
+
+  /**
    * 位置に対応する Fiber を取り出す。無ければ作る。
    */
   const fiberFor = (
@@ -298,6 +308,9 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       (resolved) => {
         node.content = resolved;
         status = { kind: "done" };
+        // 中身ができたら fallback は表示から消えるので、その中の state を捨てる（差し替えで保存しない。
+        // 次に fallback を出すときは初期値から始まる）
+        if (!pass.superseded) unmountUnder(fallbackPath);
       },
       (error: unknown) => {
         status = { kind: "failed", error };
