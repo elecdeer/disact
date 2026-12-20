@@ -1,7 +1,7 @@
-import type { MouseEvent, ReactNode } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import type { SimState } from "../src/shared/types.ts";
 import { useInspect } from "./inspector.tsx";
-import { LoadingDots, usePending } from "./pending.tsx";
+import { LoadingDots, usePending, usePendingAny } from "./pending.tsx";
 import { SelectMenu, type SelectMenuOption } from "./SelectMenu.tsx";
 import { Markdown } from "./markdown.tsx";
 
@@ -169,6 +169,118 @@ const Button = (props: { component: Json; interact: Interact }): ReactNode => {
 };
 
 /**
+ * OverflowMenu の項目。
+ */
+const MenuItem = (props: { item: Json; interact: Interact; close: () => void }): ReactNode => {
+  const { item } = props;
+  const label = `${emojiOf(item.emoji)} ${str(item.label) ?? ""}`.trim();
+  const description = str(item.description);
+  const customId = str(item.custom_id);
+  const onContextMenu = useInspectOnContextMenu(customId);
+  const className = `flex w-full flex-col items-start rounded px-2 py-1 text-left text-sm hover:bg-surface-darker disabled:cursor-not-allowed disabled:opacity-50 ${item.style === 2 ? "text-danger" : "text-fg"}`;
+  const content = (
+    <>
+      <span>
+        {label}
+        {item.style === 3 ? " ↗" : ""}
+      </span>
+      {description === undefined ? null : <span className="text-xs text-muted">{description}</span>}
+    </>
+  );
+  if (item.style === 3) {
+    return (
+      <a
+        className={`${className} no-underline`}
+        href={str(item.url)}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {content}
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={item.disabled === true}
+      title="右クリックで custom_id を解読"
+      onContextMenu={onContextMenu}
+      onClick={() => {
+        props.close();
+        props.interact(customId ?? "", 26);
+      }}
+    >
+      {content}
+    </button>
+  );
+};
+
+/**
+ * 押すと項目の一覧を開くボタン。
+ */
+const OverflowMenu = (props: { component: Json; interact: Interact }): ReactNode => {
+  const [open, setOpen] = useState(false);
+  const groups = list(props.component.groups).filter(isJson);
+  const customIds = groups.flatMap((group) =>
+    list(group.components)
+      .filter(isJson)
+      .flatMap((item) => (typeof item.custom_id === "string" ? [item.custom_id] : [])),
+  );
+  // 項目のどれかの応答を待っている間は、ボタンを待ち状態にする
+  const pending = usePendingAny(customIds);
+  return (
+    <div className="relative inline-block">
+      <button
+        type="button"
+        className={`${buttonClass("secondary")} relative px-3`}
+        aria-expanded={open}
+        aria-busy={pending}
+        disabled={pending}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className={pending ? "invisible" : undefined}>⋯</span>
+        {pending ? <LoadingDots className="absolute inset-0 justify-center" /> : null}
+      </button>
+      {open ? (
+        <div className="absolute right-0 z-10 mt-1 flex min-w-48 flex-col gap-1 rounded-md border border-surface-darker bg-surface-dark p-1 shadow-lg">
+          {groups.map((group, index) => (
+            // グループの JSON には安定した ID が無いので、位置を key にする
+            <div key={index} className="flex flex-col">
+              {index > 0 ? <hr className="my-1 border-surface-darker" /> : null}
+              {str(group.label) === undefined ? null : (
+                <div className="px-2 py-0.5 text-xs font-semibold text-muted">
+                  {str(group.label)}
+                </div>
+              )}
+              {list(group.components)
+                .filter(isJson)
+                .map((item, itemIndex) => (
+                  <MenuItem
+                    key={itemIndex}
+                    item={item}
+                    interact={props.interact}
+                    close={() => setOpen(false)}
+                  />
+                ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+/** Thumbnail の size ごとの大きさ。Responsive は狭い画面で一段小さくする */
+const THUMBNAIL_SIZES: Readonly<Record<number, string>> = {
+  0: "size-16 sm:size-20",
+  1: "size-20",
+  2: "size-12 sm:size-16",
+  3: "size-16",
+  4: "size-12",
+};
+
+/**
  * コンポーネントの JSON を描画する。
  */
 export const ComponentView = (props: {
@@ -209,7 +321,7 @@ export const ComponentView = (props: {
     case 11:
       return (
         <img
-          className="size-20 rounded object-cover"
+          className={`${THUMBNAIL_SIZES[typeof component.size === "number" ? component.size : 0] ?? THUMBNAIL_SIZES[0]} rounded object-cover`}
           src={str(isJson(component.media) ? component.media.url : undefined)}
           alt={str(component.description) ?? ""}
         />
@@ -268,6 +380,29 @@ export const ComponentView = (props: {
         </div>
       );
     }
+    case 24:
+      return (
+        <div className="my-1 flex flex-col divide-y divide-surface-darker rounded-lg border border-surface-darker/60">
+          {list(component.items)
+            .filter(isJson)
+            .map((item, index) => (
+              <details key={index} className="group px-3 py-2" open={item.expanded === true}>
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
+                  <span className="flex flex-col">
+                    <span className="font-semibold">{str(item.label) ?? ""}</span>
+                    {str(item.description) === undefined ? null : (
+                      <span className="text-xs text-muted">{str(item.description)}</span>
+                    )}
+                  </span>
+                  <span className="text-muted transition-transform group-open:rotate-180">▾</span>
+                </summary>
+                <div className="mt-2 flex flex-col gap-2">{children(item.components)}</div>
+              </details>
+            ))}
+        </div>
+      );
+    case 25:
+      return <OverflowMenu component={component} interact={interact} />;
     default:
       return (
         <div className="text-xs text-danger">

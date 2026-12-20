@@ -752,8 +752,8 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
         );
         const values = action.values ?? [];
         const data =
-          action.componentType === 2
-            ? { custom_id: action.customId, component_type: 2 }
+          action.componentType === 2 || action.componentType === 26
+            ? { custom_id: action.customId, component_type: action.componentType }
             : {
                 custom_id: action.customId,
                 component_type: action.componentType,
@@ -862,7 +862,9 @@ export const createSimulator = (options: SimulatorOptions): Simulator => {
             ? { type, custom_id: customId, value: typeof value === "string" ? value : null }
             : type === 23
               ? { type, custom_id: customId, value: value === true }
-              : { type, custom_id: customId, values: list };
+              : type === 28
+                ? { type, custom_id: customId, value: typeof value === "number" ? value : null }
+                : { type, custom_id: customId, values: list };
       return [{ type: 18, component: submitted }];
     });
     return {
@@ -1051,7 +1053,8 @@ export const componentLabel = (components: readonly unknown[], customId: string)
             : typeof item.placeholder === "string"
               ? item.placeholder
               : undefined;
-        const kind = item.type === 2 ? "ボタン" : "セレクトメニュー";
+        const kind =
+          item.type === 2 ? "ボタン" : item.type === 26 ? "メニューの項目" : "セレクトメニュー";
         return name === undefined ? kind : `${kind}「${name}」`;
       }
       stack.push(...Object.values(item));

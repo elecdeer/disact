@@ -14,6 +14,14 @@ export const usePending = (customId: string | undefined): boolean => {
 };
 
 /**
+ * 部品のどれかが Bot の応答を待っているか（OverflowMenu の項目など）。
+ */
+export const usePendingAny = (customIds: readonly string[]): boolean => {
+  const pending = useContext(PendingContext);
+  return customIds.some((customId) => pending.has(customId));
+};
+
+/**
  * Discord の読み込み中の表示（3 つの点が順に光る）。
  */
 export const LoadingDots = (props: { className?: string }): ReactNode => (
