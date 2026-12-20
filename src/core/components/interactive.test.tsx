@@ -3,7 +3,10 @@ import {
   ActionRow,
   Button,
   MentionableSelect,
+  MenuGroup,
+  MenuItem,
   Option,
+  OverflowMenu,
   StringSelect,
   TextDisplay,
   UserSelect,
@@ -151,5 +154,58 @@ describe("自動で選択肢が入るセレクトメニュー", () => {
       { id: OTHER_USER.id, type: "user" },
       { id: role.id, type: "role" },
     ]);
+  });
+});
+
+describe("OverflowMenu", () => {
+  test("項目を押すと onClick が呼ばれ、ボタンと同じように state を更新できる", async () => {
+    const View = defineView("overflow-menu", () => {
+      const [action, setAction] = useState("なし");
+      return (
+        <>
+          <TextDisplay>操作: {action}</TextDisplay>
+          <ActionRow>
+            <Button onClick={() => setAction("警告")}>警告</Button>
+            <OverflowMenu>
+              <MenuGroup label="追加の操作">
+                <MenuItem onClick={() => setAction("キック")}>キック</MenuItem>
+                <MenuItem style="danger" onClick={() => setAction("BAN")}>
+                  BAN
+                </MenuItem>
+              </MenuGroup>
+            </OverflowMenu>
+          </ActionRow>
+        </>
+      );
+    });
+
+    const { screen, user } = await renderView(View, {});
+    await user.click("BAN");
+    const afterBan = screen.texts();
+    await user.click(screen.getMenuItem("キック"));
+
+    expect({
+      afterBan,
+      afterKick: screen.texts(),
+      group: screen.getMenuItem("BAN").group,
+      debug: screen.debug(),
+    }).toMatchInlineSnapshot(`
+      {
+        "afterBan": [
+          "操作: BAN",
+        ],
+        "afterKick": [
+          "操作: キック",
+        ],
+        "debug": "操作: キック
+      [ActionRow]
+        [Button secondary] 警告
+        [OverflowMenu]
+          追加の操作
+            [MenuItem default] キック
+            [MenuItem danger] BAN",
+        "group": "追加の操作",
+      }
+    `);
   });
 });

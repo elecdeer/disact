@@ -39,7 +39,23 @@ interface MediaProps {
   readonly spoiler?: boolean;
 }
 
-export type ThumbnailProps = MediaProps;
+/**
+ * Thumbnail の大きさ。"Responsive" の付くものは、表示幅が狭いとき（モバイルなど）に一段小さく表示される
+ */
+export type ThumbnailSize = "largeResponsive" | "large" | "mediumResponsive" | "medium" | "small";
+
+const THUMBNAIL_SIZES = {
+  largeResponsive: 0,
+  large: 1,
+  mediumResponsive: 2,
+  medium: 3,
+  small: 4,
+} as const satisfies Record<ThumbnailSize, number>;
+
+export interface ThumbnailProps extends MediaProps {
+  /** 大きさ。省略時は Discord の既定（"largeResponsive"） */
+  readonly size?: ThumbnailSize;
+}
 
 /**
  * 小さな画像。Section の accessory に置く。
@@ -54,6 +70,7 @@ export const Thumbnail = createHost<ThumbnailProps, APIThumbnailComponent>({
       media: { url: props.url },
       description: props.description,
       spoiler: props.spoiler,
+      size: props.size === undefined ? undefined : THUMBNAIL_SIZES[props.size],
     };
   },
 });

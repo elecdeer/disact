@@ -1,5 +1,8 @@
 import type {
   APIButtonComponent,
+  APIMenuActionItemComponent,
+  APIOverflowMenuComponent,
+  APIOverflowMenuGroup,
   APIChannelSelectComponent,
   APIMentionableSelectComponent,
   APIRoleSelectComponent,
@@ -34,6 +37,11 @@ const MAX_PLACEHOLDER = 150;
 const MAX_OPTIONS = 25;
 const MAX_OPTION_TEXT = 100;
 const MAX_SELECT_VALUES = 25;
+const MAX_MENU_ITEM_LABEL = 80;
+const MAX_MENU_ITEM_DESCRIPTION = 100;
+const MAX_MENU_GROUP_LABEL = 80;
+const MAX_MENU_GROUPS = 8;
+const MAX_MENU_ITEMS = 8;
 
 // ---------------------------------------------------------------- Button
 
@@ -101,6 +109,130 @@ export const Button = createHost<ButtonProps, APIButtonComponent>({
       style: BUTTON_STYLES[props.style ?? "secondary"],
       custom_id: context.customId(node, "click"),
     };
+  },
+});
+
+// ---------------------------------------------------------------- Overflow Menu
+
+/** custom_id で interaction を受け取るメニュー項目のスタイル */
+export type MenuItemStyleName = "default" | "danger";
+
+const MENU_ITEM_STYLES = { default: 1, danger: 2 } as const;
+
+interface InteractiveMenuItemProps {
+  /** 省略時は "default" */
+  readonly style?: MenuItemStyleName;
+  readonly onClick?: (event: ComponentEvent) => HandlerResult;
+  /** ラベルの下に出す説明（最大 100 文字） */
+  readonly description?: string;
+  readonly emoji?: Emoji;
+  readonly disabled?: boolean;
+  /** ラベル（最大 80 文字） */
+  readonly children?: TextChildren;
+}
+
+interface LinkMenuItemProps {
+  readonly style: "link";
+  readonly url: string;
+  /** ラベルの下に出す説明（最大 100 文字） */
+  readonly description?: string;
+  readonly emoji?: Emoji;
+  readonly disabled?: boolean;
+  /** ラベル（最大 80 文字） */
+  readonly children?: TextChildren;
+}
+
+export type MenuItemProps = InteractiveMenuItemProps | LinkMenuItemProps;
+
+/**
+ * OverflowMenu の項目。押すと Button と同じように onClick が呼ばれる（link は URL を開く）。
+ * ラベルは children に書く。
+ */
+export const MenuItem = createHost<MenuItemProps, APIMenuActionItemComponent>({
+  name: "MenuItem",
+  events: { click: { prop: "onClick", args: (event) => [event] } },
+  serialize(node, context) {
+    const { props } = node;
+    const label = context.text(node);
+    if (label === "") context.fail(node, "ラベルが必要です");
+    checkMaxLength(context, node, "ラベル", label, MAX_MENU_ITEM_LABEL);
+    checkMaxLength(context, node, "description", props.description, MAX_MENU_ITEM_DESCRIPTION);
+    const common = {
+      type: 26,
+      label,
+      description: props.description,
+      emoji: props.emoji,
+      disabled: props.disabled,
+    } as const;
+    if (props.style === "link") {
+      checkMaxLength(context, node, "url", props.url, MAX_URL);
+      return { ...common, style: 3, url: props.url };
+    }
+    return {
+      ...common,
+      style: MENU_ITEM_STYLES[props.style ?? "default"],
+      custom_id: context.customId(node, "click"),
+    };
+  },
+});
+
+export interface MenuGroupProps {
+  /** グループの上に出す見出し（最大 80 文字） */
+  readonly label?: string;
+  /** MenuItem 要素 */
+  readonly children?: DisactNode;
+}
+
+/**
+ * OverflowMenu の項目をまとめるグループ。
+ */
+export const MenuGroup = createHost<MenuGroupProps, APIOverflowMenuGroup>({
+  name: "MenuGroup",
+  serialize(node, context) {
+    const { label } = node.props;
+    if (label === "") context.fail(node, "label は 1 文字以上です");
+    checkMaxLength(context, node, "label", label, MAX_MENU_GROUP_LABEL);
+    return {
+      label,
+      components: context.children(node, [MenuItem], { min: 1, max: MAX_MENU_ITEMS }),
+    };
+  },
+});
+
+export interface OverflowMenuProps {
+  /** MenuGroup 要素（1〜8 個）。グループに分けないなら MenuItem を直接置ける。項目は合わせて最大 8 個 */
+  readonly children?: DisactNode;
+}
+
+/**
+ * 押すと項目の一覧を開くボタン。ActionRow の子か、Section の accessory に置く。
+ */
+export const OverflowMenu = createHost<OverflowMenuProps, APIOverflowMenuComponent>({
+  name: "OverflowMenu",
+  serialize(node, context) {
+    const children = context.children(node, [MenuGroup, MenuItem], { min: 1 });
+    // MenuItem の JSON には type があり、MenuGroup の JSON には無い
+    const items: APIMenuActionItemComponent[] = [];
+    const groups: APIOverflowMenuGroup[] = [];
+    for (const child of children) {
+      if ("type" in child) items.push(child);
+      else groups.push(child);
+    }
+    if (items.length > 0 && groups.length > 0) {
+      context.fail(
+        node,
+        "MenuGroup と MenuItem を並べて置けません。MenuItem は MenuGroup で包んでください",
+      );
+    }
+    const grouped: APIOverflowMenuGroup[] = items.length > 0 ? [{ components: items }] : groups;
+    if (grouped.length > MAX_MENU_GROUPS) {
+      context.fail(node, `MenuGroup は最大 ${MAX_MENU_GROUPS} 個です（${grouped.length} 個）`);
+    }
+    const count = grouped.reduce((sum, group) => sum + group.components.length, 0);
+    if (count > MAX_MENU_ITEMS) {
+      context.fail(node, `MenuItem は合わせて最大 ${MAX_MENU_ITEMS} 個です（${count} 個）`);
+    }
+    return { type: 25, groups: grouped };
   },
 });
 

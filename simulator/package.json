@@ -24,7 +24,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "disact": "workspace:*",
-    "discord-api-types": "^0.38.62",
+    "discord-api-types": "^0.38.64",
     "tailwindcss": "^4.3.5",
     "vite": "catalog:",
     "vite-plus": "catalog:"

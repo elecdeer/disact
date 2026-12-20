@@ -7,6 +7,8 @@ import {
   type CheckboxFieldHostProps,
   CheckboxGroupFieldHost,
   type CheckboxGroupFieldHostProps,
+  ColorPickerFieldHost,
+  type ColorPickerFieldHostProps,
   FileUploadFieldHost,
   type FileUploadFieldHostProps,
   MentionableSelectFieldHost,
@@ -137,6 +139,11 @@ export type CheckboxGroupFieldProps<T extends readonly string[]> = InputProps<
   OptionalRequired
 >;
 export type CheckboxFieldProps<T extends boolean> = InputProps<CheckboxFieldHostProps, T>;
+export type ColorPickerFieldProps<T extends number | undefined> = InputProps<
+  ColorPickerFieldHostProps,
+  T,
+  RequiredFor<T>
+>;
 
 /**
  * field を name に置き換えて host 要素を作る。
@@ -219,3 +226,11 @@ export const CheckboxGroupField = <T extends readonly string[]>(
  */
 export const CheckboxField = <T extends boolean>(props: CheckboxFieldProps<T>): DisactElement =>
   toHost(CheckboxFieldHost, props);
+
+/**
+ * 色を選ぶ入力欄。値は RGB の整数（0x000000〜0xFFFFFF）で、未選択なら undefined になる。
+ * 値の型が undefined を含む欄では `required={false}` が必要。
+ */
+export const ColorPickerField = <T extends number | undefined>(
+  props: ColorPickerFieldProps<T>,
+): DisactElement => toHost(ColorPickerFieldHost, props);
