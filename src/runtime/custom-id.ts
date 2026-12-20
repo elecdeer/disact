@@ -158,7 +158,7 @@ export const encodeCommandModalCustomId = (
   command: string,
   props: JsonValue,
 ): string | undefined => {
-  const id = `${SCHEMA}c${SEPARATOR}${command}${SEPARATOR}${encodeBase32768(encode(props))}`;
+  const id = `${SCHEMA}c${SEPARATOR}${command}${SEPARATOR}${encodeBase32768(encode(props, ENCODE_OPTIONS))}`;
   return Array.from(id).length <= MAX_CUSTOM_ID_LENGTH ? id : undefined;
 };
 

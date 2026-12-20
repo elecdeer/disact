@@ -504,6 +504,35 @@ describe("renderCommand", () => {
     });
   });
 
+  test("値が undefined のプロパティを持つ props で開いた modal でも、送信が期限切れにならない", async () => {
+    const SuffixModal = defineModal<{ prefix: string; suffix?: string }, { name: string }>(
+      "suffix",
+      (_, fields) => (
+        <Modal title="名前">
+          <TextInputField field={fields.name} label="名前" />
+        </Modal>
+      ),
+    );
+    const { screen, user } = await renderCommand("ask", {
+      views: [Greeting],
+      commands: {
+        ask: defineCommand({
+          modal: SuffixModal,
+          handle: (_, { openModal }) => openModal({ prefix: "大", suffix: undefined }),
+          onSubmit: (values, props, { reply }) =>
+            reply(Greeting, { name: `${props.prefix}${values.name}${props.suffix ?? "なし"}` }),
+        }),
+      },
+    });
+
+    await user.submitModal({ name: "花子" });
+
+    expect({ texts: screen.texts(), ephemerals: screen.ephemerals() }).toStrictEqual({
+      texts: ["大花子なし: 0"],
+      ephemerals: [],
+    });
+  });
+
   test("処理されないコマンドは例外にする", async () => {
     await expect(renderCommand("unknown", { views: [Greeting], commands })).rejects.toThrowError(
       "コマンド「unknown」は処理されませんでした",
