@@ -38,16 +38,16 @@
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
-    "cborg": "^7.0.0",
-    "discord-api-types": "^0.38.62"
+    "cborg": "^7.0.1",
+    "discord-api-types": "^0.38.64"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.3",
-    "@cloudflare/workers-types": "^5.20261202.1",
+    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@tanstack/oracles": "^0.0.7",
-    "@types/node": "^26.6.11",
-    "fast-check": "^4.11.0",
-    "typescript": "^7.0.2",
+    "@types/node": "^26.6.12",
+    "fast-check": "^4.11.1",
+    "typescript": "^7.1.2",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
   },

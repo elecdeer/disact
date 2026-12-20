@@ -203,40 +203,76 @@ export interface ModalSubmitInteractionInit {
 const submittedComponent = (
   component: APIComponentInLabel,
   value: ModalInputValue,
+  id: number,
 ): ModalSubmitComponent => {
   const values = Array.isArray(value) ? [...value] : [];
   switch (component.type) {
     case 4:
       return {
         type: 4,
+        id,
         custom_id: component.custom_id,
         value: typeof value === "string" ? value : "",
       };
     case 21:
       return {
         type: 21,
+        id,
         custom_id: component.custom_id,
         value: typeof value === "string" ? value : null,
       };
     case 23:
-      return { type: 23, custom_id: component.custom_id, value: value === true };
+      return { type: 23, id, custom_id: component.custom_id, value: value === true };
     case 3:
-      return { type: 3, custom_id: component.custom_id, values };
+      return { type: 3, id, custom_id: component.custom_id, values };
     case 5:
-      return { type: 5, custom_id: component.custom_id, values };
+      return { type: 5, id, custom_id: component.custom_id, values };
     case 6:
-      return { type: 6, custom_id: component.custom_id, values };
+      return { type: 6, id, custom_id: component.custom_id, values };
     case 7:
-      return { type: 7, custom_id: component.custom_id, values };
+      return { type: 7, id, custom_id: component.custom_id, values };
     case 8:
-      return { type: 8, custom_id: component.custom_id, values };
+      return { type: 8, id, custom_id: component.custom_id, values };
     case 19:
-      return { type: 19, custom_id: component.custom_id, values };
+      return { type: 19, id, custom_id: component.custom_id, values };
     case 22:
-      return { type: 22, custom_id: component.custom_id, values };
+      return { type: 22, id, custom_id: component.custom_id, values };
     default:
       throw new Error("modal の入力欄の種類に対応していません");
   }
+};
+
+interface ComponentNode {
+  readonly id?: number;
+  readonly component?: ComponentNode;
+  readonly components?: readonly ComponentNode[];
+}
+
+/**
+ * modal の部品の id を、Discord と同じ規則で決める。
+ * Discord は id を省いた部品に、出てくる順（親が先）に 1 から番号を振り、明示された id の番号は飛ばす。
+ */
+const componentIds = (components: readonly ComponentNode[]): Map<ComponentNode, number> => {
+  const order: ComponentNode[] = [];
+  const walk = (node: ComponentNode): void => {
+    order.push(node);
+    if (node.component !== undefined) walk(node.component);
+    for (const child of node.components ?? []) walk(child);
+  };
+  for (const component of components) walk(component);
+  const explicit = new Set(order.flatMap((node) => (node.id === undefined ? [] : [node.id])));
+  const ids = new Map<ComponentNode, number>();
+  let next = 1;
+  for (const node of order) {
+    if (node.id !== undefined) {
+      ids.set(node, node.id);
+      continue;
+    }
+    while (explicit.has(next)) next += 1;
+    ids.set(node, next);
+    next += 1;
+  }
+  return ids;
 };
 
 /**
@@ -246,6 +282,8 @@ export const createModalSubmitInteraction = (
   init: ModalSubmitInteractionInit,
 ): APIModalSubmitInteraction => {
   const user = init.user ?? TEST_USER;
+  const ids = componentIds(init.modal.components);
+  const idOf = (component: ComponentNode): number => ids.get(component) ?? 0;
   const data: APIModalSubmission = {
     custom_id: init.modal.custom_id,
     components: init.modal.components.flatMap((component) =>
@@ -253,9 +291,11 @@ export const createModalSubmitInteraction = (
         ? [
             {
               type: 18,
+              id: idOf(component),
               component: submittedComponent(
                 component.component,
                 init.values[component.component.custom_id],
+                idOf(component.component),
               ),
             },
           ]
