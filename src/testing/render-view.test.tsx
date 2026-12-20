@@ -24,7 +24,7 @@ import {
 } from "../index.ts";
 import type { DisactNode } from "../core/element.ts";
 import { fileBlob } from "../runtime/message-body.ts";
-import { TEST_USER } from "./index.ts";
+import { decodeCustomId, TEST_USER } from "./index.ts";
 import { renderCommand, renderView } from "./render-view.ts";
 
 const OTHER_USER = { ...TEST_USER, id: "100000000000000002", username: "other" };
@@ -80,6 +80,30 @@ describe("renderView", () => {
     expect({ text: screen.getByText(/^a/), ephemerals: screen.ephemerals() }).toStrictEqual({
       text: "a なし: 1",
       ephemerals: [],
+    });
+  });
+
+  test("値が undefined のプロパティだけが違う state は、初期値と同じとみなして custom_id に入れない", async () => {
+    const Filter = defineView("filter", () => {
+      const [filter, setFilter] = useState<{ a: number; b?: number }>({ a: 1 });
+      return (
+        <>
+          <TextDisplay>a: {filter.a}</TextDisplay>
+          <ActionRow>
+            <Button onClick={() => setFilter({ a: 1, b: undefined })}>戻す</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(Filter, {});
+
+    await user.click("戻す");
+
+    // 押したボタンの custom_id。メッセージの中でボタンは 1 つだけ
+    const customId = /"custom_id":"([^"]+)"/.exec(JSON.stringify(screen.message))?.[1] ?? "";
+    expect(decodeCustomId(customId)?.payload).toStrictEqual({
+      kind: "inline",
+      snapshot: { props: {}, state: {} },
     });
   });
 
