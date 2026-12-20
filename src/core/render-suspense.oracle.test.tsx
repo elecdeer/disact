@@ -11,6 +11,7 @@
  * // 止めている間に fallback のボタンを押す → 読み込みが終わる // → Counter の state は押した後の値のまま
  * // 止めている間に Suspense ごと消して、また出す       // → Counter は初期値から
  * // 読み込みがすべて終わった後のメッセージ            // → 最後の操作の state で描いた中身
+ * // fallback の中の state を変える → 読み込みが終わり、また遅れる // → fallback の state は初期値から
  * ```
  *
  * 中身の中の Counter は、Gate が開くまで一度も描画されない。では、中身が遅れた応答の後に保存した
@@ -24,7 +25,7 @@
  *
  * 中身の state は失われない：どの操作の並びでも、ボタンを探す描画と応答の描画のどちらで中身が
  * 遅れても、中身が表示されたときの各 Counter の state は最後に設定された値になり、Suspense ごと
- * 消えたものだけが初期値に戻る（docs/design.md「応答の時点で描画が終わっていない中身の state は、
+ * 消えたものだけが初期値に戻る。fallback の中の state は、fallback が出ている間だけ続く（docs/design.md「応答の時点で描画が終わっていない中身の state は、
  * 保存済みの値を引き継ぐ」「描画の終わりのアンマウントでは、描画が終わっていない Suspense の中身に
  * ある state は残す」「後の描画が始まった古い描画の続きは、使い捨ての Fiber で描画して state を
  * 残さない」）。破れると、読み込みを挟んだだけで、利用者の入力が消える。
@@ -53,7 +54,7 @@ import { renderView } from "../testing/index.ts";
 
 type Action = "inc-x" | "inc-a" | "inc-b" | "reload-outer" | "reload-inner" | "toggle";
 /** 読み込みを止めている間に押すボタン */
-type During = "none" | "fb" | "inc-x";
+type During = "none" | "fb" | "inc-x" | "inc-f";
 
 interface Step {
   readonly action: Action;
@@ -83,7 +84,7 @@ const stepArb: fc.Arbitrary<Step> = fc.record({
   ),
   holdCurrent: fc.boolean(),
   newLate: fc.boolean(),
-  during: fc.constantFrom<During>("none", "fb", "inc-x"),
+  during: fc.constantFrom<During>("none", "fb", "inc-x", "inc-f"),
 });
 
 const historyArb: fc.Arbitrary<History> = fc.record({
@@ -119,6 +120,7 @@ const apply = (w: World, action: Action | During): World => {
       return { ...w, igen: w.igen + 1 };
     case "toggle":
       return w.show ? { ...w, show: false, a: 0, b: 0 } : { ...w, show: true };
+    case "inc-f":
     case "none":
       return w;
   }
@@ -145,8 +147,8 @@ const resolve = (h: History): History => {
     const next = apply(w, action);
     const late = lateness(w, next, { ...raw, action, holdCurrent });
     const during: During =
-      raw.during === "fb" && late.outer
-        ? "fb"
+      (raw.during === "fb" || raw.during === "inc-f") && late.outer
+        ? raw.during
         : raw.during !== "none" && (late.outer || late.inner)
           ? "inc-x"
           : "none";
@@ -161,12 +163,16 @@ const resolve = (h: History): History => {
 // ---------------------------------------------------------------------------
 
 /** メッセージに出るテキスト */
-const textsOf = (w: World, late: { outer: boolean; inner: boolean }): string[] => [
+const textsOf = (
+  w: World,
+  late: { outer: boolean; inner: boolean },
+  fallbackCount = 0,
+): string[] => [
   `x=${w.x}`,
   ...(!w.show
     ? []
     : late.outer
-      ? ["outer-loading"]
+      ? ["outer-loading", `f=${fallbackCount}`]
       : [`a=${w.a} o=${w.gen}`, late.inner ? "inner-loading" : `b=${w.b} i=${w.igen}`]),
 ];
 
@@ -198,7 +204,10 @@ const model = (plan: History): Expected => {
     w = after;
     return {
       response,
-      during: step.during === "none" ? undefined : textsOf(after, late),
+      // fallback の中の state は、fallback が出ている間だけ続く。読み込みが終わるたびに fallback は
+      // 消えるので、どの応答でも初期値から始まる
+      during:
+        step.during === "none" ? undefined : textsOf(after, late, step.during === "inc-f" ? 1 : 0),
       settled: textsOf(after, none),
     };
   });
@@ -241,6 +250,19 @@ const Counter = (props: { readonly name: string; readonly suffix: string }) => {
   );
 };
 
+/** fallback の中で state を持つコンポーネント。fallback が消えたら state も消える */
+const FallbackCounter = () => {
+  const [value, setValue] = useState(0);
+  return (
+    <>
+      <TextDisplay>{`f=${value}`}</TextDisplay>
+      <ActionRow>
+        <Button onClick={() => setValue((v) => v + 1)}>inc-f</Button>
+      </ActionRow>
+    </>
+  );
+};
+
 /**
  * 外側の締め切り。内側（0 ミリ秒）より後にし、内側だけが遅れたときは、外側の中身が内側の fallback を
  * 入れて締め切りに間に合うようにする。止めていない読み込みは、どちらの締め切りより前にも終わる
@@ -261,6 +283,7 @@ const Loading = defineView("rs", () => {
           fallback={
             <>
               <TextDisplay>outer-loading</TextDisplay>
+              <FallbackCounter />
               <ActionRow>
                 <Button onClick={() => setX((v) => v + 100)}>fb</Button>
               </ActionRow>
@@ -298,11 +321,14 @@ const driver = async (
   open("o0");
   open("i0");
   const errors: string[] = [];
-  const { screen, user, settle } = await renderView(
-    Loading,
-    {},
-    { onError: (error) => errors.push(message(error)) },
-  );
+  let result: Awaited<ReturnType<typeof renderView>>;
+  try {
+    result = await renderView(Loading, {}, { onError: (error) => errors.push(message(error)) });
+  } catch (error) {
+    observe("outcome", { step: 0, thrown: message(error), ephemerals: [], errors: [] });
+    return;
+  }
+  const { screen, user, settle } = result;
   observe("texts", { step: 0, phase: "settled", texts: screen.texts() });
   let w = INITIAL;
   for (const [index, step] of plan.steps.entries()) {
@@ -336,18 +362,18 @@ const driver = async (
     try {
       for (const gate of gates.values()) gate.resolve();
       let done = false;
-      const settled = settle().then(() => {
+      void settle().then(() => {
         done = true;
       });
       for (let i = 0; i < 40 && !done; i++) await vi.advanceTimersByTimeAsync(250);
-      if (!done) throw new Error("差し替えが終わらない");
-      await settled;
+      if (!done) thrown ??= "差し替えが終わらない";
     } finally {
       vi.useRealTimers();
     }
     observe("texts", { step: index + 1, phase: "settled", texts: screen.texts() });
     observe("outcome", {
       step: index + 1,
+      stuck: thrown === "差し替えが終わらない",
       thrown,
       ephemerals: screen.ephemerals().slice(ephemeralsBefore),
       errors: errors.slice(errorsBefore),
@@ -370,7 +396,7 @@ const owedTexts = (expected: Expected, o: TextsObservation): readonly string[] |
 
 /** テキストから、表示されている Counter の値だけを取り出す */
 const counters = (texts: readonly string[]): string[] =>
-  texts.filter((text) => /^[ab]=/.test(text)).map((text) => text.split(" ")[0] ?? "");
+  texts.filter((text) => /^[abf]=/.test(text)).map((text) => text.split(" ")[0] ?? "");
 
 /** 中身の state は失われない */
 const checkStates = (_plan: History, trace: readonly Observation[], expected: Expected) => {
@@ -412,7 +438,7 @@ const checkDisplay = (_plan: History, trace: readonly Observation[], expected: E
       "outcome",
       law,
       value,
-      { step: value.step, thrown: undefined, ephemerals: [], errors: [] },
+      { ...value, thrown: undefined, ephemerals: [], errors: [] },
       `操作 ${value.step} の応答`,
     );
     if (verdict !== undefined) return verdict;
@@ -441,6 +467,7 @@ const reachedStates = (plan: History, trace: readonly Observation[], expected: E
       states.add("探す描画と応答の描画の両方で遅れる");
     }
     if (step.during !== "none") states.add("読み込み中に別の操作");
+    if (step.during === "inc-f") states.add("fallback の中の state");
     if (step.action === "toggle" && step.holdCurrent && w.show && changed) {
       states.add("読み込み中に Suspense ごと消す");
     }
@@ -462,6 +489,7 @@ const suspenseHistories = {
     "読み込み中に別の操作",
     "読み込み中に Suspense ごと消す",
     "内側だけ遅れる",
+    "fallback の中の state",
   ],
   constructed: [
     {
@@ -504,6 +532,17 @@ const suspenseHistories = {
       }),
     },
     {
+      name: "fallback の中の state を変えてから、もう一度遅らせる",
+      enters: ["fallback の中の state", "読み込み中に別の操作"],
+      build: (h: History): History => ({
+        ...h,
+        steps: [
+          { action: "reload-outer", holdCurrent: false, newLate: true, during: "inc-f" },
+          { action: "reload-outer", holdCurrent: false, newLate: true, during: "inc-f" },
+        ],
+      }),
+    },
+    {
       name: "内側だけ遅らせる",
       enters: ["内側だけ遅れる", "読み込み中に別の操作"],
       build: (h: History): History => ({
@@ -523,9 +562,9 @@ describe("Suspense の中身が遅れる間の state", () => {
     id: "render-suspense-state",
     law: {
       statement:
-        "どの操作の並びでも、ボタンを探す描画と応答の描画のどちらで中身が遅れても、中身が表示されたときの各コンポーネントの state は最後に設定された値になり、Suspense ごと消えたものだけが初期値に戻る。",
+        "どの操作の並びでも、ボタンを探す描画と応答の描画のどちらで中身が遅れても、中身が表示されたときの各コンポーネントの state は最後に設定された値になり、Suspense ごと消えたものだけが初期値に戻る。fallback の中の state は、fallback が出ている間だけ続く。",
       authority:
-        "docs/design.md「応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ」「描画の終わりのアンマウントでは、描画が終わっていない Suspense の中身にある state は残す」「後の描画が始まった古い描画の続きは、使い捨ての Fiber で描画して state を残さない」",
+        "docs/design.md「応答の時点で描画が終わっていない中身の state は、保存済みの値を引き継ぐ」「描画の終わりのアンマウントでは、描画が終わっていない Suspense の中身にある state は残す」「後の描画が始まった古い描画の続きは、使い捨ての Fiber で描画して state を残さない」「子は `$content`、fallback は `$fallback` という別の位置として描画し」",
       limits:
         '中身の描画が失敗する場合と storage: "store" の view は確かめない。読み込みは外側と内側を同時に開く。操作は 5 つまで。',
     },
