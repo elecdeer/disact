@@ -3,7 +3,7 @@ import { resolveChannels, resolveMentionables, resolveRoles, resolveUsers } from
 
 /**
  * modal で submit された値を、入力欄の name をキーにしたオブジェクトにする。
- * 空のテキストと未選択のラジオボタンは undefined にする。
+ * 空のテキストと未選択のラジオボタン・色は undefined にする。
  */
 export const parseModalValues = (data: APIModalSubmission): Record<string, unknown> => {
   const values: Record<string, unknown> = {};
@@ -42,6 +42,9 @@ export const parseModalValues = (data: APIModalSubmission): Record<string, unkno
         break;
       case 23:
         values[component.custom_id] = component.value;
+        break;
+      case 28:
+        values[component.custom_id] = component.value ?? undefined;
         break;
     }
   }

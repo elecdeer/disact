@@ -2,7 +2,7 @@ import type { APIAllowedMentions, APIMessageTopLevelComponent } from "discord-ap
 import type { DisactNode } from "../element.ts";
 import { createHost } from "../host.ts";
 import { File, MediaGallery, Separator, TextDisplay } from "./content.ts";
-import { ActionRow, Container, Section } from "./layout.ts";
+import { ActionRow, Collapsible, Container, Section } from "./layout.ts";
 import { Raw } from "./raw.ts";
 import { checkMaxLength } from "./validate.ts";
 
@@ -69,7 +69,7 @@ export const Message = createHost<MessageProps, SerializedMessage>({
     const { props } = node;
     const components = context.children(
       node,
-      [ActionRow, TextDisplay, Section, MediaGallery, Separator, File, Container, Raw],
+      [ActionRow, TextDisplay, Section, MediaGallery, Separator, File, Container, Collapsible, Raw],
       { min: 1 },
     );
     let flags = FLAG_IS_COMPONENTS_V2;

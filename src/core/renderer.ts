@@ -251,7 +251,7 @@ export const createRenderer = (options: RendererOptions = {}): Renderer => {
       return renderList(item, path, `${prefix}${index}.`, contexts, true, pass);
     }
     if (isElement(item)) {
-      const id = item.key === null ? `${prefix}${index}` : `${prefix}k:${item.key}`;
+      const id = item.key === null ? `${prefix}${index}` : `${prefix}k:${keyId(item.key)}`;
       return renderElement(item, [...path, { name: componentName(item), id }], contexts, pass);
     }
     throw new DisactError(`描画できない値です: ${describe(item)}`, path);
@@ -451,7 +451,8 @@ const checkKeys = (
   dynamic: boolean,
   options: RendererOptions,
 ): void => {
-  const seen = new Set<Key>();
+  // 位置では key を文字列にするので、1 と "1" も同じ key として扱う
+  const seen = new Set<string>();
   let missing = false;
   for (const item of list) {
     if (!isElement(item)) continue;
@@ -459,10 +460,11 @@ const checkKeys = (
       missing = true;
       continue;
     }
-    if (seen.has(item.key)) {
+    const id = keyId(item.key);
+    if (seen.has(id)) {
       throw new DisactError(`兄弟の要素で key が重複しています: ${item.key}`, path);
     }
-    seen.add(item.key);
+    seen.add(id);
   }
   if (dynamic && missing && options.dev === true) {
     const warn = options.onWarning ?? ((message: string) => console.warn(message));
@@ -472,6 +474,12 @@ const checkKeys = (
     );
   }
 };
+
+/**
+ * 位置の 1 段に入れる key の文字列。位置は "/" で区切るので、key の "/" をエスケープして
+ * 別の要素の位置（key "a" の子の "k:b" と key "a/k:b" など）と重ならないようにする
+ */
+const keyId = (key: Key): string => String(key).replaceAll("%", "%25").replaceAll("/", "%2F");
 
 /**
  * Promise が ms ミリ秒以内に解決すればその値を返す。間に合わなければ done: false を返す。

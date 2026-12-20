@@ -1,10 +1,12 @@
 import {
   type APIApplicationCommandInteractionDataOption,
+  type APIButtonComponent,
   type APIChatInputApplicationCommandInteraction,
   type APIChatInputApplicationCommandInteractionDataResolved,
   type APIComponentInLabel,
   type APIInteractionDataResolved,
   type APIMessage,
+  type APIMenuActionItemComponent,
   type APIMessageComponentInteraction,
   type APIMessageTopLevelComponent,
   type APIModalInteractionResponseCallbackData,
@@ -32,8 +34,8 @@ export const TEST_USER: APIUser = {
 
 export interface ComponentInteractionInit {
   readonly customId: string;
-  /** 押した部品の type（2: Button, 3: StringSelect, 5: UserSelect, ...） */
-  readonly componentType: 2 | 3 | 5 | 6 | 7 | 8;
+  /** 押した部品の type（2: Button, 3: StringSelect, 5: UserSelect, ..., 26: MenuItem） */
+  readonly componentType: 2 | 3 | 5 | 6 | 7 | 8 | 26;
   /** セレクトメニューで選んだ値 */
   readonly values?: readonly string[];
   /** UserSelect などで選んだ値の解決済みの情報 */
@@ -117,8 +119,8 @@ export const createComponentInteraction = (
 ): APIMessageComponentInteraction => {
   const user = init.user ?? TEST_USER;
   const data =
-    init.componentType === 2
-      ? { component_type: 2, custom_id: init.customId }
+    init.componentType === 2 || init.componentType === 26
+      ? { component_type: init.componentType, custom_id: init.customId }
       : {
           component_type: init.componentType,
           custom_id: init.customId,
@@ -177,8 +179,11 @@ export const createCommandInteraction = (
     : { ...common, guild_id: init.guildId, member: { user, ...MEMBER_FIELDS } };
 };
 
-/** modal の入力欄に入れる値。TextInput と RadioGroup は文字列、選択系は値の配列、Checkbox は真偽値 */
-export type ModalInputValue = string | readonly string[] | boolean | undefined;
+/**
+ * modal の入力欄に入れる値。TextInput と RadioGroup は文字列、選択系は値の配列、Checkbox は真偽値、
+ * ColorPicker は RGB の整数
+ */
+export type ModalInputValue = string | readonly string[] | boolean | number | undefined;
 
 export interface ModalSubmitInteractionInit {
   /** 開かれた modal */
@@ -197,82 +202,56 @@ export interface ModalSubmitInteractionInit {
   readonly token?: string;
 }
 
+/** submit される入力欄の JSON から、Discord が振る id を除いたもの */
+type SubmittedValue = ModalSubmitComponent extends infer C
+  ? C extends ModalSubmitComponent
+    ? Omit<C, "id">
+    : never
+  : never;
+
 /**
  * modal の入力欄に、送信する値を入れる。
  */
-const submittedComponent = (
-  component: APIComponentInLabel,
-  value: ModalInputValue,
-  id: number,
-): ModalSubmitComponent => {
+const submittedValue = (component: APIComponentInLabel, value: ModalInputValue): SubmittedValue => {
   const values = Array.isArray(value) ? [...value] : [];
   switch (component.type) {
     case 4:
       return {
         type: 4,
-        id,
         custom_id: component.custom_id,
         value: typeof value === "string" ? value : "",
       };
     case 21:
       return {
         type: 21,
-        id,
         custom_id: component.custom_id,
         value: typeof value === "string" ? value : null,
       };
     case 23:
-      return { type: 23, id, custom_id: component.custom_id, value: value === true };
+      return { type: 23, custom_id: component.custom_id, value: value === true };
+    case 28:
+      return {
+        type: 28,
+        custom_id: component.custom_id,
+        value: typeof value === "number" ? value : null,
+      };
     case 3:
-      return { type: 3, id, custom_id: component.custom_id, values };
+      return { type: 3, custom_id: component.custom_id, values };
     case 5:
-      return { type: 5, id, custom_id: component.custom_id, values };
+      return { type: 5, custom_id: component.custom_id, values };
     case 6:
-      return { type: 6, id, custom_id: component.custom_id, values };
+      return { type: 6, custom_id: component.custom_id, values };
     case 7:
-      return { type: 7, id, custom_id: component.custom_id, values };
+      return { type: 7, custom_id: component.custom_id, values };
     case 8:
-      return { type: 8, id, custom_id: component.custom_id, values };
+      return { type: 8, custom_id: component.custom_id, values };
     case 19:
-      return { type: 19, id, custom_id: component.custom_id, values };
+      return { type: 19, custom_id: component.custom_id, values };
     case 22:
-      return { type: 22, id, custom_id: component.custom_id, values };
+      return { type: 22, custom_id: component.custom_id, values };
     default:
       throw new Error("modal の入力欄の種類に対応していません");
   }
-};
-
-interface ComponentNode {
-  readonly id?: number;
-  readonly component?: ComponentNode;
-  readonly components?: readonly ComponentNode[];
-}
-
-/**
- * modal の部品の id を、Discord と同じ規則で決める。
- * Discord は id を省いた部品に、出てくる順（親が先）に 1 から番号を振り、明示された id の番号は飛ばす。
- */
-const componentIds = (components: readonly ComponentNode[]): Map<ComponentNode, number> => {
-  const order: ComponentNode[] = [];
-  const walk = (node: ComponentNode): void => {
-    order.push(node);
-    if (node.component !== undefined) walk(node.component);
-    for (const child of node.components ?? []) walk(child);
-  };
-  for (const component of components) walk(component);
-  const explicit = new Set(order.flatMap((node) => (node.id === undefined ? [] : [node.id])));
-  const ids = new Map<ComponentNode, number>();
-  let next = 1;
-  for (const node of order) {
-    if (node.id !== undefined) {
-      ids.set(node, node.id);
-      continue;
-    }
-    while (explicit.has(next)) next += 1;
-    ids.set(node, next);
-    next += 1;
-  }
-  return ids;
 };
 
 /**
@@ -282,25 +261,27 @@ export const createModalSubmitInteraction = (
   init: ModalSubmitInteractionInit,
 ): APIModalSubmitInteraction => {
   const user = init.user ?? TEST_USER;
-  const ids = componentIds(init.modal.components);
-  const idOf = (component: ComponentNode): number => ids.get(component) ?? 0;
+  // Discord は id を省略した部品に、上から順に 1 からの番号を振って submit に含める
+  let nextId = 0;
+  const idOf = (component: { readonly id?: number }): number => {
+    nextId += 1;
+    return component.id ?? nextId;
+  };
+  const components: APIModalSubmission["components"] = [];
+  for (const component of init.modal.components) {
+    const id = idOf(component);
+    if (component.type !== 18) continue;
+    const inner = component.component;
+    // 型の上では union の要素ごとに id を足すことになるが、どの要素も id は number なので広げてよい
+    const submitted = {
+      ...submittedValue(inner, init.values[inner.custom_id]),
+      id: idOf(inner),
+    } as ModalSubmitComponent;
+    components.push({ type: 18, id, component: submitted });
+  }
   const data: APIModalSubmission = {
     custom_id: init.modal.custom_id,
-    components: init.modal.components.flatMap((component) =>
-      component.type === 18
-        ? [
-            {
-              type: 18,
-              id: idOf(component),
-              component: submittedComponent(
-                component.component,
-                init.values[component.component.custom_id],
-                idOf(component.component),
-              ),
-            },
-          ]
-        : [],
-    ),
+    components,
     resolved: init.resolved,
   };
   const common = {
@@ -335,7 +316,7 @@ export interface TestSessionOptions extends RenderMessageOptions {
 export interface TestSession {
   /** 現在表示されているメッセージ */
   readonly message: SerializedMessage;
-  /** ラベルが一致するボタンを押す */
+  /** ラベルが一致するボタンを押す。同じラベルのボタンが複数あれば例外。OverflowMenu の項目は dispatch で componentType: 26 を指定して送る */
   click(label: string, options?: { user?: APIUser }): Promise<InteractionResult>;
   /** placeholder が一致する（省略時は最初の）StringSelect で値を選ぶ */
   select(
@@ -406,11 +387,17 @@ export const createTestSession = async <P extends object>(
       return message;
     },
     async click(label, clickOptions = {}) {
-      const button = findComponent(message.components, (component) =>
-        component.type === 2 && "label" in component && component.label === label
-          ? component
-          : undefined,
-      );
+      const buttons: APIButtonComponent[] = [];
+      findComponent(message.components, (component) => {
+        if (component.type === 2 && "label" in component && component.label === label) {
+          buttons.push(component);
+        }
+        return undefined;
+      });
+      const [button] = buttons;
+      if (buttons.length > 1) {
+        throw new Error(`ラベルが「${label}」のボタンが ${buttons.length} 個あります`);
+      }
       if (button === undefined || !("custom_id" in button)) {
         throw new Error(`ラベルが「${label}」のボタンが見つかりません`);
       }
@@ -467,7 +454,8 @@ export const createTestSession = async <P extends object>(
 
 type AnyComponent =
   | APIMessageTopLevelComponent
-  | Extract<APIMessageTopLevelComponent, { components: unknown }>["components"][number];
+  | Extract<APIMessageTopLevelComponent, { components: unknown }>["components"][number]
+  | APIMenuActionItemComponent;
 
 /**
  * メッセージのコンポーネントを深さ優先でたどり、pick が値を返した最初のものを返す。
@@ -485,6 +473,15 @@ const findComponent = <T>(
       children.push(...component.components);
     }
     if ("accessory" in component) children.push(component.accessory);
+    // Collapsible の項目と OverflowMenu のグループの中の部品
+    for (const container of [
+      ...("items" in component && Array.isArray(component.items) ? component.items : []),
+      ...("groups" in component && Array.isArray(component.groups) ? component.groups : []),
+    ]) {
+      if (typeof container === "object" && container !== null && "components" in container) {
+        if (Array.isArray(container.components)) children.push(...container.components);
+      }
+    }
     const found = findComponent(children, pick);
     if (found !== undefined) return found;
   }
@@ -506,6 +503,8 @@ export {
   collectContents,
   formatMessage,
   formatModal,
+  type MatchOptions,
+  type MenuItemInfo,
   type MessageContents,
   type SelectInfo,
   type SelectOptionInfo,
@@ -513,6 +512,7 @@ export {
 } from "./queries.ts";
 export {
   type FindOptions,
+  type Queries,
   renderCommand,
   type RenderCommandOptions,
   type RenderCommandResult,

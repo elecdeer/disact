@@ -1,6 +1,9 @@
 import {
   ActionRow,
   Button,
+  Collapsible,
+  CollapsibleItem,
+  ColorPickerField,
   ConfirmButton,
   Container,
   createDisact,
@@ -14,6 +17,9 @@ import {
   Message,
   Modal,
   mdText,
+  MenuGroup,
+  MenuItem,
+  OverflowMenu,
   PagedSelect,
   Section,
   Separator,
@@ -22,6 +28,7 @@ import {
   Suspense,
   TextDisplay,
   TextInputField,
+  Thumbnail,
   Timestamp,
   useInteraction,
   useModal,
@@ -300,6 +307,70 @@ export const DiceReport = defineView("dice", (props: { count: number }) => {
   );
 });
 
+const ChooseColor = defineModal<{ current: number }, { color: number }>(
+  "choose-color",
+  ({ current }, fields) => (
+    <Modal title="枠の色">
+      <ColorPickerField field={fields.color} label="色" defaultValue={current} />
+    </Modal>
+  ),
+);
+
+/** 開閉できる項目と、追加の操作をまとめたメニュー。メニューから modal で枠の色を選べる */
+export const ReleaseNote = defineView("release", () => {
+  const [color, setColor] = useState(0x5865f2);
+  const [pinned, setPinned] = useState(false);
+  const chooseColor = useModal(ChooseColor, { onSubmit: (values) => setColor(values.color) });
+  return (
+    <Container accentColor={color}>
+      <Section
+        accessory={<Thumbnail url="https://cdn.discordapp.com/embed/avatars/0.png" size="medium" />}
+      >
+        <TextDisplay>
+          <h2>v3.5 リリース{pinned ? " 📌" : ""}</h2>
+        </TextDisplay>
+        <TextDisplay>新しいステージと修正をまとめたリリースです</TextDisplay>
+      </Section>
+      <Collapsible>
+        <CollapsibleItem label="新機能" description="2 件" expanded>
+          <TextDisplay>
+            <ul>
+              <li>新しいステージを追加しました</li>
+              <li>新しいキャラクターを追加しました</li>
+            </ul>
+          </TextDisplay>
+        </CollapsibleItem>
+        <CollapsibleItem label="修正">
+          <TextDisplay>起動が遅い問題を修正しました</TextDisplay>
+        </CollapsibleItem>
+      </Collapsible>
+      <ActionRow>
+        <Button style="link" url="https://example.com/v3.5">
+          詳しく見る
+        </Button>
+        <OverflowMenu>
+          <MenuGroup label="表示">
+            <MenuItem onClick={() => setPinned((current) => !current)}>
+              {pinned ? "ピン留めを外す" : "ピン留めする"}
+            </MenuItem>
+            <MenuItem
+              description="modal で選びます"
+              onClick={() => chooseColor.open({ current: color })}
+            >
+              枠の色を変える
+            </MenuItem>
+          </MenuGroup>
+          <MenuGroup>
+            <MenuItem style="link" url="https://example.com/releases">
+              過去のリリース
+            </MenuItem>
+          </MenuGroup>
+        </OverflowMenu>
+      </ActionRow>
+    </Container>
+  );
+});
+
 /**
  * Bot の app を作る。Workers と Node.js で共通。
  */
@@ -309,7 +380,7 @@ export const createBotApp = (options: {
   readonly apiBaseUrl?: string;
 }): Disact =>
   createDisact({
-    views: [Counter, PrefecturePicker, Profile, ServerStatus, DiceReport],
+    views: [Counter, PrefecturePicker, Profile, ServerStatus, DiceReport, ReleaseNote],
     store: options.store,
     // webhook での更新も、handler が送る callback も、この設定で Discord API を呼ぶ
     rest: options.apiBaseUrl === undefined ? {} : { baseUrl: options.apiBaseUrl },
@@ -323,4 +394,5 @@ export const commands: InteractionHandlerOptions["commands"] = {
   profile: (_, { reply }) => reply(Profile, {}, { ephemeral: true }),
   status: (_, { reply }) => reply(ServerStatus, { delayMs: 1000 }),
   dice: (_, { reply }) => reply(DiceReport, { count: 20 }),
+  release: (_, { reply }) => reply(ReleaseNote, {}),
 };

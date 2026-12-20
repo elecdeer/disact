@@ -8,10 +8,12 @@ import {
   defineModal,
   defineView,
   File,
+  MenuItem,
   Message,
   Modal,
   mdText,
   Option,
+  OverflowMenu,
   Section,
   StringSelect,
   Suspense,
@@ -105,6 +107,96 @@ describe("renderView", () => {
       kind: "inline",
       snapshot: { props: {}, state: {} },
     });
+  });
+
+  test("getAll… は一致するものをすべて表示順に返し、何番目かで選んで押せる", async () => {
+    const List = defineView("todo-rows", () => {
+      const [done, setDone] = useState<readonly string[]>([]);
+      return (
+        <>
+          {["牛乳", "卵"].map((item) => (
+            <Section
+              key={item}
+              accessory={<Button onClick={() => setDone((d) => [...d, item])}>完了</Button>}
+            >
+              <TextDisplay>{item}</TextDisplay>
+            </Section>
+          ))}
+          <TextDisplay>完了: {done.join("・")}</TextDisplay>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(List, {});
+
+    await user.click(screen.getAllButtons("完了")[1] ?? screen.getButton("完了"));
+
+    expect({
+      buttons: screen.getAllButtons("完了").length,
+      queryAll: screen.queryAllButtons("削除"),
+      texts: screen.getAllByText(/^完了/),
+      found: await screen.findAllByText(/^(牛乳|卵)$/),
+    }).toStrictEqual({
+      buttons: 2,
+      queryAll: [],
+      texts: ["完了: 卵"],
+      found: ["牛乳", "卵"],
+    });
+    expect(() => screen.getAllButtons("削除")).toThrowError("ボタン 削除 が見つかりません");
+  });
+
+  test("文字列は全体で照合し、exact: false なら部分一致で大文字と小文字を区別しない", async () => {
+    const { screen } = await renderView(Counter, { label: "Count" });
+
+    expect({
+      exact: screen.queryByText("Count"),
+      whole: screen.queryByText("  Count:   0 "),
+      partial: screen.queryByText("count", { exact: false }),
+      regexp: screen.queryByText(/^Count/),
+    }).toStrictEqual({
+      exact: undefined,
+      whole: "Count: 0",
+      partial: "Count: 0",
+      regexp: "Count: 0",
+    });
+  });
+
+  test("1 つを探すクエリは、複数に一致したら現在の表示を含めた例外にする", async () => {
+    const Twice = defineView("twice", () => (
+      <ActionRow>
+        <Button onClick={() => {}}>削除</Button>
+        <Button onClick={() => {}}>削除</Button>
+      </ActionRow>
+    ));
+    const { screen, user } = await renderView(Twice, {});
+
+    expect(() => screen.getButton("削除")).toThrowError(
+      "ボタン 削除 が 2 個あります。getAll... で取り出して選ぶか、照合を絞ってください。\n\n[ActionRow]",
+    );
+    expect(() => screen.queryButton("削除")).toThrowError("2 個あります");
+    await expect(screen.findButton("削除")).rejects.toThrowError("2 個あります");
+    await expect(user.click("削除")).rejects.toThrowError("2 個あります");
+  });
+
+  test("ラベルで押すときはボタンだけを探し、メニューの項目は取り出して押す", async () => {
+    const Menu = defineView("menu-only", () => {
+      const [action, setAction] = useState("なし");
+      return (
+        <>
+          <TextDisplay>操作: {action}</TextDisplay>
+          <ActionRow>
+            <OverflowMenu>
+              <MenuItem onClick={() => setAction("削除")}>削除</MenuItem>
+            </OverflowMenu>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(Menu, {});
+
+    await expect(user.click("削除")).rejects.toThrowError("ボタン 削除 が見つかりません");
+    await user.click(screen.getMenuItem("削除"));
+
+    expect(screen.texts()).toStrictEqual(["操作: 削除"]);
   });
 
   test("見つからなければ、現在の表示を含めた例外にする", async () => {

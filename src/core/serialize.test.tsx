@@ -4,13 +4,18 @@ import {
   ActionRow,
   Button,
   ChannelSelect,
+  Collapsible,
+  CollapsibleItem,
   Container,
   File,
   MediaGallery,
   MediaGalleryItem,
   MentionableSelect,
+  MenuGroup,
+  MenuItem,
   Message,
   Option,
+  OverflowMenu,
   Raw,
   RoleSelect,
   Section,
@@ -320,7 +325,7 @@ describe("serializeMessage", () => {
           </ActionRow>,
         ),
       ).rejects.toThrowError(
-        "ActionRow[0] > TextDisplay[0]: ActionRow の中には TextDisplay を置けません（置けるのは Button / StringSelect / UserSelect / RoleSelect / MentionableSelect / ChannelSelect / Raw）",
+        "ActionRow[0] > TextDisplay[0]: ActionRow の中には TextDisplay を置けません（置けるのは Button / OverflowMenu / StringSelect / UserSelect / RoleSelect / MentionableSelect / ChannelSelect / Raw）",
       );
     });
   });
@@ -470,6 +475,7 @@ describe("serializeMessage", () => {
             media: { url: "https://example.com/t.png" },
             description: "alt",
             spoiler: undefined,
+            size: undefined,
           },
         },
         {
@@ -518,6 +524,257 @@ describe("serializeMessage", () => {
     });
   });
 
+  describe("Thumbnail", () => {
+    test("size を数値にする", async () => {
+      const message = await toMessage(
+        <Section accessory={<Thumbnail url="https://example.com/t.png" size="mediumResponsive" />}>
+          <TextDisplay>t</TextDisplay>
+        </Section>,
+      );
+
+      expect(message.components[0]).toMatchObject({ accessory: { type: 11, size: 2 } });
+    });
+  });
+
+  describe("OverflowMenu", () => {
+    test("グループと項目を組み立て、ボタンと同じ行に置ける", async () => {
+      const message = await toMessage(
+        <ActionRow>
+          <Button>警告</Button>
+          <OverflowMenu>
+            <MenuGroup label="追加の操作">
+              <MenuItem description="サーバーから外す">キック</MenuItem>
+              <MenuItem style="danger" emoji={{ name: "🔨" }}>
+                BAN
+              </MenuItem>
+            </MenuGroup>
+            <MenuGroup>
+              <MenuItem style="link" url="https://example.com/history" disabled>
+                履歴
+              </MenuItem>
+            </MenuGroup>
+          </OverflowMenu>
+        </ActionRow>,
+      );
+
+      expect(message.components).toStrictEqual([
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 2,
+              label: "警告",
+              emoji: undefined,
+              disabled: undefined,
+              custom_id: "0/0#click",
+            },
+            {
+              type: 25,
+              groups: [
+                {
+                  label: "追加の操作",
+                  components: [
+                    {
+                      type: 26,
+                      style: 1,
+                      label: "キック",
+                      description: "サーバーから外す",
+                      emoji: undefined,
+                      disabled: undefined,
+                      custom_id: "0/1/0/0#click",
+                    },
+                    {
+                      type: 26,
+                      style: 2,
+                      label: "BAN",
+                      description: undefined,
+                      emoji: { name: "🔨" },
+                      disabled: undefined,
+                      custom_id: "0/1/0/1#click",
+                    },
+                  ],
+                },
+                {
+                  label: undefined,
+                  components: [
+                    {
+                      type: 26,
+                      style: 3,
+                      label: "履歴",
+                      description: undefined,
+                      emoji: undefined,
+                      disabled: true,
+                      url: "https://example.com/history",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    test("MenuItem を直接置くと 1 つのグループにまとめ、Section の accessory にも置ける", async () => {
+      const message = await toMessage(
+        <Section
+          accessory={
+            <OverflowMenu>
+              <MenuItem>編集</MenuItem>
+              <MenuItem>削除</MenuItem>
+            </OverflowMenu>
+          }
+        >
+          <TextDisplay>t</TextDisplay>
+        </Section>,
+      );
+
+      expect(message.components[0]).toMatchObject({
+        accessory: {
+          type: 25,
+          groups: [{ components: [{ label: "編集" }, { label: "削除" }] }],
+        },
+      });
+    });
+
+    test("MenuGroup と MenuItem を並べて置くとエラーにする", async () => {
+      await expect(
+        toMessage(
+          <ActionRow>
+            <OverflowMenu>
+              <MenuItem>a</MenuItem>
+              <MenuGroup>
+                <MenuItem>b</MenuItem>
+              </MenuGroup>
+            </OverflowMenu>
+          </ActionRow>,
+        ),
+      ).rejects.toThrowError("MenuGroup と MenuItem を並べて置けません");
+    });
+
+    test("項目は合わせて 8 個まで", async () => {
+      const group = (key: number) => (
+        <MenuGroup key={key}>
+          {Array.from({ length: 3 }, (_, i) => (
+            <MenuItem key={i}>{i}</MenuItem>
+          ))}
+        </MenuGroup>
+      );
+
+      await expect(
+        toMessage(
+          <ActionRow>
+            <OverflowMenu>{[group(0), group(1), group(2)]}</OverflowMenu>
+          </ActionRow>,
+        ),
+      ).rejects.toThrowError(
+        "ActionRow[0] > OverflowMenu[0]: MenuItem は合わせて最大 8 個です（9 個）",
+      );
+    });
+
+    test("セレクトメニューと同じ行には置けない", async () => {
+      await expect(
+        toMessage(
+          <ActionRow>
+            <UserSelect />
+            <OverflowMenu>
+              <MenuItem>a</MenuItem>
+            </OverflowMenu>
+          </ActionRow>,
+        ),
+      ).rejects.toThrowError("セレクトメニューを置いた ActionRow には、他の要素を置けません");
+    });
+
+    test("項目のラベルが無ければエラーにする", async () => {
+      await expect(
+        toMessage(
+          <ActionRow>
+            <OverflowMenu>
+              <MenuItem emoji={{ name: "✅" }} />
+            </OverflowMenu>
+          </ActionRow>,
+        ),
+      ).rejects.toThrowError("MenuItem[0]: ラベルが必要です");
+    });
+  });
+
+  describe("Collapsible", () => {
+    test("項目と中身を組み立て、Container の中にも置ける", async () => {
+      const message = await toMessage(
+        <Container>
+          <Collapsible>
+            <CollapsibleItem label="新機能" description="v3.5" expanded>
+              <TextDisplay>ヒーローを追加</TextDisplay>
+            </CollapsibleItem>
+            <CollapsibleItem label="修正">
+              <TextDisplay>バグを修正</TextDisplay>
+              <Separator />
+            </CollapsibleItem>
+          </Collapsible>
+        </Container>,
+      );
+
+      expect(message.components).toStrictEqual([
+        {
+          type: 17,
+          accent_color: undefined,
+          spoiler: undefined,
+          components: [
+            {
+              type: 24,
+              items: [
+                {
+                  label: "新機能",
+                  description: "v3.5",
+                  expanded: true,
+                  components: [{ type: 10, content: "ヒーローを追加" }],
+                },
+                {
+                  label: "修正",
+                  description: undefined,
+                  expanded: undefined,
+                  components: [
+                    { type: 10, content: "バグを修正" },
+                    { type: 14, divider: undefined, spacing: undefined },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    test("Collapsible の中に Collapsible は置けない", async () => {
+      await expect(
+        toMessage(
+          <Collapsible>
+            <CollapsibleItem label="外">
+              <Collapsible>
+                <CollapsibleItem label="中">
+                  <TextDisplay>x</TextDisplay>
+                </CollapsibleItem>
+              </Collapsible>
+            </CollapsibleItem>
+          </Collapsible>,
+        ),
+      ).rejects.toThrowError("CollapsibleItem の中には Collapsible を置けません");
+    });
+
+    test("項目の中身が空ならエラーにする", async () => {
+      await expect(
+        toMessage(
+          <Collapsible>
+            <CollapsibleItem label="空" />
+          </Collapsible>,
+        ),
+      ).rejects.toThrowError(
+        "Collapsible[0] > CollapsibleItem[0]: 子の要素は 1 個以上必要です（0 個）",
+      );
+    });
+  });
+
   describe("上限", () => {
     test("コンポーネントは入れ子も含めて 40 個まで", async () => {
       const rows = Array.from({ length: 7 }, (_, row) => (
@@ -531,6 +788,26 @@ describe("serializeMessage", () => {
       await expect(toMessage(rows)).rejects.toThrowError(
         "コンポーネントは入れ子も含めて最大 40 個です（42 個）",
       );
+    });
+
+    test("Collapsible の項目と OverflowMenu のグループは数えず、その中の部品は数える", async () => {
+      // Collapsible 1 + 中身の TextDisplay 30 + ActionRow 1 + OverflowMenu 1 + 項目 8 = 41 個
+      const texts = Array.from({ length: 30 }, (_, i) => <TextDisplay key={i}>{i}</TextDisplay>);
+      const items = Array.from({ length: 8 }, (_, i) => <MenuItem key={i}>{i}</MenuItem>);
+
+      await expect(
+        toMessage(
+          <>
+            <Collapsible>
+              <CollapsibleItem label="a">{texts.slice(0, 15)}</CollapsibleItem>
+              <CollapsibleItem label="b">{texts.slice(15)}</CollapsibleItem>
+            </Collapsible>
+            <ActionRow>
+              <OverflowMenu>{items}</OverflowMenu>
+            </ActionRow>
+          </>,
+        ),
+      ).rejects.toThrowError("コンポーネントは入れ子も含めて最大 40 個です（41 個）");
     });
 
     test("custom_id が 100 文字を超えるとエラーにする", async () => {

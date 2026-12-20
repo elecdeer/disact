@@ -1,6 +1,6 @@
 import { renderView } from "disact/testing";
 import { describe, expect, test } from "vite-plus/test";
-import { Announcement, Escaping, Formatting, TodoList } from "./components.tsx";
+import { Announcement, Escaping, Formatting, ReleaseNote, TodoList } from "./components.tsx";
 
 describe("Announcement", () => {
   test("見出しとメンション・タイムスタンプを Markdown にする", async () => {
@@ -49,5 +49,21 @@ describe("TodoList", () => {
     });
 
     expect(screen.texts()).toStrictEqual(["牛乳を買う", "部屋を片付ける"]);
+  });
+});
+
+describe("ReleaseNote", () => {
+  test("OverflowMenu の項目を押すと onClick が呼ばれる", async () => {
+    const { screen, user } = await renderView(ReleaseNote, {});
+
+    await user.click(screen.getMenuItem("アーカイブ"));
+
+    expect({
+      texts: screen.texts(),
+      archived: screen.getMenuItem("アーカイブ").disabled,
+    }).toStrictEqual({
+      texts: ["## v3.5 リリース", "新しいステージを追加しました", "起動が遅い問題を修正しました"],
+      archived: true,
+    });
   });
 });

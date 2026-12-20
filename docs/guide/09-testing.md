@@ -36,19 +36,26 @@ describe("Counter", () => {
 
 `renderView` が返す `screen` を使うと、表示されているメッセージの本文や部品、エラーメッセージ、添付ファイルなどを取得できます。
 
-| メソッド・プロパティ                       | 内容                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------- |
-| `texts()`                                  | `TextDisplay` の本文（Markdown）を表示順に返す                   |
-| `getByText` / `queryByText` / `findByText` | 照合（文字列か正規表現）に一致する本文を返す                     |
-| `getButton` / `queryButton` / `findButton` | ラベルが一致するボタン（ラベル・スタイル・無効かなど）を返す     |
-| `getSelect` / `querySelect`                | placeholder が一致する（省略時は最初の）セレクトメニューを返す   |
-| `ephemerals()`                             | 本人にだけ見えるメッセージ（エラーなど）の本文を、届いた順に返す |
-| `modal`                                    | 開いている modal                                                 |
-| `files()`                                  | メッセージの添付ファイル                                         |
-| `message`                                  | 表示中のメッセージの JSON                                        |
-| `debug()`                                  | メッセージと modal の構造をテキストで返す                        |
+| メソッド・プロパティ                             | 内容                                                             |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| `texts()`                                        | `TextDisplay` の本文（Markdown）を表示順に返す                   |
+| `getByText` / `queryByText` / `findByText`       | 照合（文字列か正規表現）に一致する本文を返す                     |
+| `getButton` / `queryButton` / `findButton`       | ラベルが一致するボタン（ラベル・スタイル・無効かなど）を返す     |
+| `getMenuItem` / `queryMenuItem` / `findMenuItem` | ラベルが一致する OverflowMenu の項目を返す                       |
+| `getSelect` / `querySelect` / `findSelect`       | placeholder が一致する（省略時は最初の）セレクトメニューを返す   |
+| `ephemerals()`                                   | 本人にだけ見えるメッセージ（エラーなど）の本文を、届いた順に返す |
+| `modal`                                          | 開いている modal                                                 |
+| `files()`                                        | メッセージの添付ファイル                                         |
+| `message`                                        | 表示中のメッセージの JSON                                        |
+| `debug()`                                        | メッセージと modal の構造をテキストで返す                        |
 
 テキストや部品を探すメソッドは、接頭辞によって見つからないときの挙動が異なります。`get...` は例外を投げ、そのメッセージに `debug()` の出力を含めます。`query...` は `undefined` を返し、`find...` は見つかるまで待ちます（既定で 1000 ミリ秒）。
+
+照合に文字列を渡すと、本文やラベルの全体と比べます（前後の空白を除き、連続する空白は 1 つにして比べます）。部分一致にしたいときは `{ exact: false }` を渡すと、大文字と小文字も区別しなくなります。正規表現を渡すと、その正規表現で test します。たとえば本文が「回数: 1」なら、`getByText("回数: 1")`・`getByText("回数", { exact: false })`・`getByText(/^回数/)` はどれも一致し、`getByText("回数")` は一致しません。
+
+1 つを返すメソッド（`get...` / `query...` / `find...`）は、複数に一致すると例外を投げます。同じラベルのボタンが並んでいるのに気づかず、先頭のものを押してしまうのを防ぐためです。
+
+どのメソッドにも、一致するものをすべて表示順に返す `getAll...` / `queryAll...` / `findAll...`（`getAllByText`・`getAllButtons`・`getAllMenuItems`・`getAllSelects` など）があります。見つからないとき、`getAll...` は例外を投げ、`queryAll...` は空の配列を返し、`findAll...` は 1 つ以上見つかるまで待ちます。同じラベルのボタンが複数あるときは、`screen.getAllButtons("削除")[1]` のように何番目かで選んで `user.click` に渡します。
 
 メッセージに添付されたファイルの中身は、`screen.files()` で確かめられます。あわせて `renderView` のオプションで `dev: true` を指定すると、`attachment://` の参照先が `files` にあるかも検証します。
 
@@ -60,12 +67,14 @@ const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: tr
 
 `renderView` が返す `user` を使うと、ボタンのクリックやセレクトメニューの選択といった操作を実行できます。
 
-| メソッド                      | 内容                                                      |
-| ----------------------------- | --------------------------------------------------------- |
-| `click(label)`                | ラベルが一致するボタンを押す                              |
-| `select(placeholder, values)` | セレクトメニューで値を選ぶ                                |
-| `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る |
-| `closeModal()`                | modal を閉じる（Discord には何も送られない）              |
+| メソッド                      | 内容                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------- |
+| `click(label)`                | ラベルが一致するボタンを押す。`getButton` や `getMenuItem` で取り出したものも渡せる |
+| `select(placeholder, values)` | セレクトメニューで値を選ぶ                                                          |
+| `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る                           |
+| `closeModal()`                | modal を閉じる（Discord には何も送られない）                                        |
+
+OverflowMenu の項目は、ラベルを渡しても押せません。`user.click(screen.getMenuItem("削除"))` のように取り出してから渡します。Discord ではメニューを開いてから項目を選ぶので、ボタンとメニューの項目をテストの上でも区別するためです。
 
 どの操作も、第 2 引数（`select` は第 3 引数）の `as` で操作するユーザーを変えられます。この指定は、`access` を確かめるテストで使います。次の例では、コマンドを実行した人以外がボタンを押したときの挙動を確かめています。
 

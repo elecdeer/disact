@@ -18,6 +18,7 @@ import {
   CheckboxField,
   type CheckboxFieldProps,
   CheckboxGroupField,
+  ColorPickerField,
   createFieldRefs,
   type FieldRef,
   type FieldRefs,
@@ -575,5 +576,65 @@ describe("serializeModal", () => {
     await expect(async () => serializeModal(await renderToTree(element))).rejects.toThrowError(
       message,
     );
+  });
+});
+
+describe("ColorPickerField", () => {
+  interface ThemeValues {
+    accent: number;
+    banner: number | undefined;
+  }
+
+  const Theme = defineModal<Record<string, never>, ThemeValues>("theme", (_, fields) => (
+    <Modal title="テーマ">
+      <ColorPickerField field={fields.accent} label="アクセント" defaultValue={0x5865f2} />
+      <ColorPickerField field={fields.banner} label="バナー" required={false} />
+    </Modal>
+  ));
+
+  test("Label で包んだ JSON にし、submit された色を整数で、未選択を undefined で渡す", async () => {
+    const onSubmit = vi.fn();
+    const View = defineView("theme-view", () => {
+      const theme = useModal(Theme, { onSubmit: (values) => onSubmit(values) });
+      return (
+        <ActionRow>
+          <Button onClick={() => theme.open({})}>設定</Button>
+        </ActionRow>
+      );
+    });
+    const app = createDisact({ views: [View] });
+    const session = await createTestSession(app, View, {});
+
+    await session.click("設定");
+    const components = session.modal?.components.map((c) => (c.type === 18 ? c.component : c));
+    await session.submitModal({ accent: 0x00ff00 });
+
+    expect({ components, submitted: onSubmit.mock.calls[0]?.[0] }).toStrictEqual({
+      components: [
+        { type: 28, custom_id: "accent", required: undefined, default: 0x5865f2 },
+        { type: 28, custom_id: "banner", required: false, default: undefined },
+      ],
+      submitted: { accent: 0x00ff00, banner: undefined },
+    });
+  });
+
+  test("defaultValue は 0x000000〜0xFFFFFF の整数", async () => {
+    const fields = createFieldRefs<{ color: number }>();
+
+    await expect(async () =>
+      serializeModal(
+        await renderToTree(
+          <Modal title="色">
+            <ColorPickerField field={fields.color} label="色" defaultValue={0x1000000} />
+          </Modal>,
+        ),
+      ),
+    ).rejects.toThrowError("defaultValue は 0〜16777215 の整数です（16777216）");
+  });
+
+  test("値の型が undefined を含む欄では required: false が必要", () => {
+    const fields = createFieldRefs<{ color: number | undefined }>();
+    // @ts-expect-error required={false} が無い
+    <ColorPickerField field={fields.color} label="色" />;
   });
 });

@@ -27,6 +27,11 @@ const optionsOf = (component: Json) =>
     }));
 
 /**
+ * RGB の整数を #rrggbb にする。
+ */
+const toHexColor = (value: number): string => `#${value.toString(16).padStart(6, "0")}`;
+
+/**
  * 入力欄の初期値を、modal の JSON から作る。
  */
 const initialValue = (component: Json): SimModalValue => {
@@ -37,6 +42,8 @@ const initialValue = (component: Json): SimModalValue => {
       return optionsOf(component).find((option) => option.selected)?.value;
     case 23:
       return component.default === true;
+    case 28:
+      return typeof component.default === "number" ? component.default : undefined;
     case 3:
     case 22:
       return optionsOf(component)
@@ -112,6 +119,29 @@ const Field = (props: {
           />
           はい
         </label>
+      );
+    case 28:
+      return (
+        <div className="flex items-center gap-2">
+          <input
+            type="color"
+            className="h-8 w-12 cursor-pointer rounded border border-surface-darker bg-surface-darker"
+            value={typeof value === "number" ? toHexColor(value) : "#000000"}
+            onChange={(event) => onChange(Number.parseInt(event.target.value.slice(1), 16))}
+          />
+          <span className="font-mono text-xs text-muted">
+            {typeof value === "number" ? toHexColor(value) : "未選択"}
+          </span>
+          {typeof value === "number" && component.required === false ? (
+            <button
+              type="button"
+              className="text-xs text-muted hover:underline"
+              onClick={() => onChange(undefined)}
+            >
+              クリア
+            </button>
+          ) : null}
+        </div>
       );
     case 19:
       return (

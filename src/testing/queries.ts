@@ -4,8 +4,17 @@ import type {
 } from "discord-api-types/v10";
 import type { MessageFile } from "../core/components/message.ts";
 
-/** 表示内容との照合。文字列なら部分一致、正規表現なら test する */
+/**
+ * 表示内容との照合。文字列なら全体が一致するか（前後の空白を除き、連続する空白を 1 つにして比べる）、
+ * 正規表現なら test する
+ */
 export type TextMatcher = string | RegExp;
+
+/** 文字列の照合の方法 */
+export interface MatchOptions {
+  /** false にすると、文字列の照合を部分一致にし、大文字と小文字を区別しない。省略時は true */
+  readonly exact?: boolean;
+}
 
 /** メッセージ内のボタン */
 export interface ButtonInfo {
@@ -15,6 +24,19 @@ export interface ButtonInfo {
   readonly style: number;
   readonly disabled: boolean;
   readonly url: string | undefined;
+}
+
+/** OverflowMenu の項目 */
+export interface MenuItemInfo {
+  readonly label: string;
+  readonly customId: string | undefined;
+  /** 1: default, 2: danger, 3: link */
+  readonly style: number;
+  readonly description: string | undefined;
+  readonly disabled: boolean;
+  readonly url: string | undefined;
+  /** 項目が入っているグループの見出し */
+  readonly group: string | undefined;
 }
 
 /** セレクトメニューの選択肢 */
@@ -39,14 +61,30 @@ export interface SelectInfo {
 export interface MessageContents {
   readonly texts: readonly string[];
   readonly buttons: readonly ButtonInfo[];
+  /** OverflowMenu の項目。メニューを開かなくても押せるものとして集める */
+  readonly menuItems: readonly MenuItemInfo[];
   readonly selects: readonly SelectInfo[];
 }
 
 /**
+ * 比べるために、前後の空白を除き、連続する空白を 1 つにする。
+ */
+const normalize = (text: string): string => text.trim().replace(/\s+/g, " ");
+
+/**
  * 文字列が照合に一致するか判定する。
  */
-export const matchesText = (text: string, matcher: TextMatcher): boolean =>
-  typeof matcher === "string" ? text.includes(matcher) : matcher.test(text);
+export const matchesText = (
+  text: string,
+  matcher: TextMatcher,
+  options: MatchOptions = {},
+): boolean => {
+  if (typeof matcher !== "string") return matcher.test(text);
+  if (options.exact === false) {
+    return normalize(text).toLowerCase().includes(normalize(matcher).toLowerCase());
+  }
+  return normalize(text) === normalize(matcher);
+};
 
 /**
  * 値がコンポーネントの JSON か判定する。
@@ -66,11 +104,31 @@ const stringOf = (value: Record<string, unknown>, key: string): string | undefin
 
 /**
  * コンポーネントの子（components と accessory）を返す。
+ * Collapsible の項目の中身も、項目を開いたものとして含める。
  */
 const childrenOf = (component: Record<string, unknown>): unknown[] => [
   ...(Array.isArray(component.components) ? component.components : []),
   ...(component.accessory === undefined ? [] : [component.accessory]),
+  ...(component.type === 24 ? groupedOf(component.items).flatMap((item) => item.components) : []),
 ];
+
+/**
+ * Collapsible の items や OverflowMenu の groups を、見出しと中身の組にする。
+ */
+const groupedOf = (
+  value: unknown,
+): { readonly label: string | undefined; readonly components: readonly unknown[] }[] =>
+  (Array.isArray(value) ? value : []).flatMap((item: unknown) =>
+    typeof item === "object" && item !== null
+      ? [
+          {
+            label: "label" in item && typeof item.label === "string" ? item.label : undefined,
+            components:
+              "components" in item && Array.isArray(item.components) ? item.components : [],
+          },
+        ]
+      : [],
+  );
 
 /**
  * メッセージのコンポーネントから、表示内容と操作できる部品を表示順に集める。
@@ -78,6 +136,7 @@ const childrenOf = (component: Record<string, unknown>): unknown[] => [
 export const collectContents = (components: readonly unknown[]): MessageContents => {
   const texts: string[] = [];
   const buttons: ButtonInfo[] = [];
+  const menuItems: MenuItemInfo[] = [];
   const selects: SelectInfo[] = [];
   const walk = (items: readonly unknown[]): void => {
     for (const component of items) {
@@ -92,6 +151,21 @@ export const collectContents = (components: readonly unknown[]): MessageContents
           disabled: component.disabled === true,
           url: stringOf(component, "url"),
         });
+      } else if (component.type === 25) {
+        for (const group of groupedOf(component.groups)) {
+          for (const item of group.components) {
+            if (!isComponent(item)) continue;
+            menuItems.push({
+              label: stringOf(item, "label") ?? "",
+              customId: stringOf(item, "custom_id"),
+              style: typeof item.style === "number" ? item.style : 1,
+              description: stringOf(item, "description"),
+              disabled: item.disabled === true,
+              url: stringOf(item, "url"),
+              group: group.label,
+            });
+          }
+        }
       } else if (
         component.type === 3 ||
         component.type === 5 ||
@@ -116,7 +190,7 @@ export const collectContents = (components: readonly unknown[]): MessageContents
     }
   };
   walk(components);
-  return { texts, buttons, selects };
+  return { texts, buttons, menuItems, selects };
 };
 
 /**
@@ -139,6 +213,12 @@ const BUTTON_STYLES: Readonly<Record<number, string>> = {
   4: "danger",
   5: "link",
   6: "premium",
+};
+
+const MENU_ITEM_STYLES: Readonly<Record<number, string>> = {
+  1: "default",
+  2: "danger",
+  3: "link",
 };
 
 const SELECT_NAMES: Readonly<Record<number, string>> = {
@@ -203,6 +283,27 @@ export const formatMessage = (components: readonly APIMessageTopLevelComponent[]
         case 17:
           lines.push(`${head}[Container]`);
           write(childrenOf(component), depth + 1);
+          break;
+        case 24:
+          lines.push(`${head}[Collapsible]`);
+          for (const item of groupedOf(component.items)) {
+            lines.push(`${indent}  ${item.label ?? ""}`);
+            write(item.components, depth + 2);
+          }
+          break;
+        case 25:
+          lines.push(`${head}[OverflowMenu]`);
+          for (const group of groupedOf(component.groups)) {
+            if (group.label !== undefined) lines.push(`${indent}  ${group.label}`);
+            for (const item of group.components) {
+              if (!isComponent(item)) continue;
+              const style = MENU_ITEM_STYLES[typeof item.style === "number" ? item.style : 1];
+              const disabled = item.disabled === true ? " disabled" : "";
+              lines.push(
+                `${indent}  ${group.label === undefined ? "" : "  "}[MenuItem ${style}${disabled}] ${stringOf(item, "label") ?? ""}`,
+              );
+            }
+          }
           break;
         case 14:
           lines.push(`${head}[Separator]`);

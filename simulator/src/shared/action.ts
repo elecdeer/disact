@@ -4,7 +4,7 @@ import { z } from "zod";
 
 /** modal の入力欄に入れる値 */
 export const simModalValueSchema = z
-  .union([z.string(), z.array(z.string()), z.boolean()])
+  .union([z.string(), z.array(z.string()), z.boolean(), z.number().int().min(0).max(0xffffff)])
   .optional();
 
 /** 遅延の範囲（ミリ秒）。この範囲からランダムに選ぶ */
