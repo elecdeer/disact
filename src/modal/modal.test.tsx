@@ -261,7 +261,7 @@ describe("useModal", () => {
     );
     const onError = vi.fn();
     const View = defineView("missing-view", () => {
-      const modal = useModal(Missing, { onSubmit: (values) => void values.age });
+      const modal = useModal(Missing, { onSubmit: (values) => void String(values.age) });
       return (
         <ActionRow>
           <Button onClick={() => modal.open({})}>開く</Button>
