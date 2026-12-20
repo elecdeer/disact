@@ -144,6 +144,39 @@ describe("renderView", () => {
     expect(() => screen.getAllButtons("削除")).toThrowError("ボタン 削除 が見つかりません");
   });
 
+  test("文字列は全体で照合し、exact: false なら部分一致で大文字と小文字を区別しない", async () => {
+    const { screen } = await renderView(Counter, { label: "Count" });
+
+    expect({
+      exact: screen.queryByText("Count"),
+      whole: screen.queryByText("  Count:   0 "),
+      partial: screen.queryByText("count", { exact: false }),
+      regexp: screen.queryByText(/^Count/),
+    }).toStrictEqual({
+      exact: undefined,
+      whole: "Count: 0",
+      partial: "Count: 0",
+      regexp: "Count: 0",
+    });
+  });
+
+  test("1 つを探すクエリは、複数に一致したら現在の表示を含めた例外にする", async () => {
+    const Twice = defineView("twice", () => (
+      <ActionRow>
+        <Button onClick={() => {}}>削除</Button>
+        <Button onClick={() => {}}>削除</Button>
+      </ActionRow>
+    ));
+    const { screen, user } = await renderView(Twice, {});
+
+    expect(() => screen.getButton("削除")).toThrowError(
+      "ボタン 削除 が 2 個あります。getAll... で取り出して選ぶか、照合を絞ってください。\n\n[ActionRow]",
+    );
+    expect(() => screen.queryButton("削除")).toThrowError("2 個あります");
+    await expect(screen.findButton("削除")).rejects.toThrowError("2 個あります");
+    await expect(user.click("削除")).rejects.toThrowError("2 個あります");
+  });
+
   test("ラベルで押すときはボタンだけを探し、メニューの項目は取り出して押す", async () => {
     const Menu = defineView("menu-only", () => {
       const [action, setAction] = useState("なし");

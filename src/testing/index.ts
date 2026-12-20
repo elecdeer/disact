@@ -1,5 +1,6 @@
 import {
   type APIApplicationCommandInteractionDataOption,
+  type APIButtonComponent,
   type APIChatInputApplicationCommandInteraction,
   type APIChatInputApplicationCommandInteractionDataResolved,
   type APIComponentInLabel,
@@ -315,7 +316,7 @@ export interface TestSessionOptions extends RenderMessageOptions {
 export interface TestSession {
   /** 現在表示されているメッセージ */
   readonly message: SerializedMessage;
-  /** ラベルが一致するボタンを押す。OverflowMenu の項目は dispatch で componentType: 26 を指定して送る */
+  /** ラベルが一致するボタンを押す。同じラベルのボタンが複数あれば例外。OverflowMenu の項目は dispatch で componentType: 26 を指定して送る */
   click(label: string, options?: { user?: APIUser }): Promise<InteractionResult>;
   /** placeholder が一致する（省略時は最初の）StringSelect で値を選ぶ */
   select(
@@ -386,11 +387,17 @@ export const createTestSession = async <P extends object>(
       return message;
     },
     async click(label, clickOptions = {}) {
-      const button = findComponent(message.components, (component) =>
-        component.type === 2 && "label" in component && component.label === label
-          ? component
-          : undefined,
-      );
+      const buttons: APIButtonComponent[] = [];
+      findComponent(message.components, (component) => {
+        if (component.type === 2 && "label" in component && component.label === label) {
+          buttons.push(component);
+        }
+        return undefined;
+      });
+      const [button] = buttons;
+      if (buttons.length > 1) {
+        throw new Error(`ラベルが「${label}」のボタンが ${buttons.length} 個あります`);
+      }
       if (button === undefined || !("custom_id" in button)) {
         throw new Error(`ラベルが「${label}」のボタンが見つかりません`);
       }
@@ -496,6 +503,7 @@ export {
   collectContents,
   formatMessage,
   formatModal,
+  type MatchOptions,
   type MenuItemInfo,
   type MessageContents,
   type SelectInfo,
