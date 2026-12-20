@@ -8,12 +8,13 @@
  * items.map((i) => <Row key={i.id} />) // 並べ替え・削除・追加の後 → 各 Row の state は同じ id の Row のもの
  * {show && <Item />}<After />           // show を切り替える → After の state は変わらない
  * <Row key="a" /> のボタンを押す         // → a の handler だけが動き、custom_id はメッセージの中ですべて違う
+ * <Button onClick={() => {}} /> を押す   // → 届くメッセージは押す前と同じ
  * [<Item key={1} />, <Item key="1" />]  // → key の重複エラー
  * ```
  *
  * state は位置で保存するので、位置の文字列が 2 つの要素で同じになれば、その 2 つは state と custom_id を
  * 共有する。key が `1` と `"1"` の兄弟、`"a"` の中の `key="c"` の子と、`key="a/k:c"` の兄弟は、
- * どちらも同じ位置になりうる。どちらも「別の要素」として書いたものなので、state が混ざるか、
+ * どちらも同じ位置になりうる。どちらも別の要素として書いたものなので、別の位置になるか、
  * 重複のエラーになるかのどちらかでなければならない。
  *
  * 動く部分は 3 つある。位置（path）は、親の位置に、key があれば key、無ければ添字を足したもの。
@@ -34,14 +35,20 @@
  * （同じ箇所と、Discord の Component Reference「custom_id は 1 つのメッセージの中で一意」）。
  * 破れると、Discord がメッセージを拒否するか、押したボタンと別の handler が動く。
  *
+ * 描画は決定的：どの操作の並びの後でも、state を変えないボタンを押すと、届くメッセージ（custom_id を
+ * 含む）は押す前と同じになる（docs/design.md「描画が props/state から決定的に決まるので、再描画すれば
+ * 同じ handler が得られる」）。押すと、custom_id から読み戻した props と state で描画し直すので、保存と
+ * 読み戻しを挟んでも同じ描画になることを確かめる。破れると、何も変えない操作でメッセージが変わる。
+ *
  * key の重複：兄弟の key が重複していれば描画は key の重複のエラーになり、重複していなければエラーに
  * ならない（docs/guide/01-components.md「同じ `key` の重複は常にエラーです」）。
  *
  * model は history だけから、各操作の後に表示されている要素と、その state を計算する。history は
  * 最初の key の並びと操作の並びで、操作は増やす、逆順、先頭を末尾へ、追加、削除、条件付きの兄弟の
- * 出し入れ、型の切り替え。key には `/` や `k:` を含むもの、数の key、空文字、`__proto__` を入れ、
+ * 出し入れ、型の切り替え、何も変えない操作。key には `/` や `k:` を含むもの、数の key、空文字、`__proto__` を入れ、
  * 重なりうる組（`"a"` と `"a/k:c"`）を必ず通る。driver は描画のたびに各コンポーネントの名前（props から
- * 決まる）と state を写し取り、押した後の応答と、メッセージの custom_id を記録する。
+ * 決まる）と state を写し取り、押した後の応答と、メッセージとその custom_id を記録する。決定性だけは
+ * model の値ではなく、何も変えない操作の前後のメッセージどうしを比べる。
  *
  * 決めたこと：Decision by elecdeer (GitHub elecdeer), 2026-12-20: key は文字列にして比べる。
  * `1` と `"1"` は同じ key として重複のエラーにし、`/` を含む key も別の要素の位置と重ならない。
@@ -65,7 +72,7 @@ type RawStep =
       readonly target: "row" | "cell" | "cond" | "after" | "slot";
       readonly pick: number;
     }
-  | { readonly kind: "reverse" | "rotate" | "toggle" | "flip" }
+  | { readonly kind: "reverse" | "rotate" | "toggle" | "flip" | "noop" }
   | { readonly kind: "add"; readonly key: Key }
   | { readonly kind: "remove"; readonly pick: number };
 
@@ -77,7 +84,7 @@ interface History {
 /** resolve した後の操作。押すボタンの名前か、key で表す */
 type Step =
   | { readonly kind: "inc"; readonly name: string }
-  | { readonly kind: "reverse" | "rotate" | "toggle" | "flip" }
+  | { readonly kind: "reverse" | "rotate" | "toggle" | "flip" | "noop" }
   | { readonly kind: "add" | "remove"; readonly key: Key };
 
 interface Plan {
@@ -125,6 +132,7 @@ const stepArb: fc.Arbitrary<RawStep> = fc.oneof(
       "rotate" as const,
       "toggle" as const,
       "flip" as const,
+      "noop" as const,
     ),
   }),
   fc.record({ kind: fc.constant("add" as const), key: keyArb }),
@@ -314,6 +322,8 @@ const Identity = defineView("ri", (props: { readonly keys: readonly Key[] }) => 
       <ActionRow>
         <Button onClick={() => setShow((s) => !s)}>toggle</Button>
         <Button onClick={() => setFlip((f) => !f)}>flip</Button>
+        {/* state を変えないボタン。押すと保存した props と state から描画し直すだけになる */}
+        <Button onClick={() => {}}>noop</Button>
       </ActionRow>
       {show && <Counter name="cond" initial={0} />}
       <Counter name="after" initial={0} />
@@ -367,6 +377,7 @@ const driver = async (
   observe("outcome", { step: 0, kind: "ok" });
   observe("render", { step: 0, states: lastSeen() });
   observe("ids", { step: 0, ids: collectCustomIds(screen.message) });
+  observe("message", { step: 0, message: structuredClone(screen.message) });
   for (const [index, step] of plan.steps.entries()) {
     const ephemeralsBefore = screen.ephemerals().length;
     const errorsBefore = errors.length;
@@ -374,7 +385,10 @@ const driver = async (
     seen = undefined;
     let thrown: string | undefined;
     try {
-      await user.click(buttonOf(step));
+      // ラベルは部分一致で探されるので、"inc:row:string:" が "inc:row:string:a" に当たらないよう全体で一致させる
+      await user.click(
+        new RegExp(`^${buttonOf(step).replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}$`),
+      );
     } catch (error) {
       thrown = message(error);
     }
@@ -393,6 +407,7 @@ const driver = async (
     if (kind !== "ok") return;
     observe("render", { step: index + 1, states: lastSeen() });
     observe("ids", { step: index + 1, ids: collectCustomIds(screen.message) });
+    observe("message", { step: index + 1, message: structuredClone(screen.message) });
   }
 };
 
@@ -456,6 +471,36 @@ const checkHandlers = (plan: Plan, trace: readonly Observation[], _expected: Exp
   return pass;
 };
 
+/**
+ * 描画は決定的。何も変えない操作の後のメッセージを、その前のメッセージと比べる。
+ * どちらも production の値だが、model の言う「state は変わらない」の下で、同じ props と state から
+ * 描画し直した結果どうしを比べる関係の法則なので、model の値を経由しない
+ */
+const checkDeterminism = (plan: Plan, trace: readonly Observation[], _expected: Expected) => {
+  const law = "描画は決定的";
+  const messages = new Map(
+    (valuesAt(trace, "message") as { step: number; message: unknown }[]).map((m) => [
+      m.step,
+      m.message,
+    ]),
+  );
+  for (const [index, step] of plan.steps.entries()) {
+    if (step.kind !== "noop") continue;
+    const before = messages.get(index);
+    const after = messages.get(index + 1);
+    if (before === undefined || after === undefined) continue;
+    const verdict = differs(
+      "message",
+      law,
+      after,
+      before,
+      `操作 ${index + 1}（何も変えないボタン）の後のメッセージ`,
+    );
+    if (verdict !== undefined) return verdict;
+  }
+  return pass;
+};
+
 /** history が通った状態 */
 const reachedStates = (plan: Plan, trace: readonly Observation[]): string[] => {
   const outcomes = valuesAt(trace, "outcome") as { step: number; kind: string }[];
@@ -478,6 +523,7 @@ const reachedStates = (plan: Plan, trace: readonly Observation[]): string[] => {
     if (step.kind === "toggle") toggled = true;
     if (step.kind === "remove" && incremented.has(rowName(step.key))) removed.add(String(step.key));
     if (step.kind === "add" && removed.has(String(step.key))) states.add("消してから戻す");
+    if (step.kind === "noop" && incremented.size > 0) states.add("何も変えない操作");
     if (step.kind === "flip" && (incremented.has("slotA") || incremented.has("slotB"))) {
       states.add("型の切り替え");
     }
@@ -510,6 +556,7 @@ const identityHistories = {
     "型の切り替え",
     "/ を含む key",
     "数の key",
+    "何も変えない操作",
   ],
   constructed: [
     {
@@ -599,10 +646,59 @@ const identityHistories = {
         ],
       }),
     },
+    {
+      name: "state を変えた後に何も変えないボタンを押す",
+      enters: ["何も変えない操作"],
+      build: (h: History): History => ({
+        ...h,
+        keys: ["a", "b"],
+        steps: [
+          { kind: "inc", target: "row", pick: 1 },
+          { kind: "inc", target: "cell", pick: 0 },
+          { kind: "reverse" },
+          { kind: "toggle" },
+          { kind: "noop" },
+          { kind: "noop" },
+        ],
+      }),
+    },
   ],
 };
 
 describe("state と handler は要素につく", () => {
+  oracleProperty({
+    id: "render-identity-deterministic",
+    law: {
+      statement:
+        "どの操作の並びの後でも、state を変えないボタンを押すと、届くメッセージ（custom_id を含む）は押す前と同じになる。",
+      authority:
+        "docs/design.md「描画が props/state から決定的に決まるので、再描画すれば同じ handler が得られる」「interaction が来るたびに、保存した props/state からツリーを描画し直す」",
+      limits:
+        "コンポーネントが時刻や乱数を読まない view だけを確かめる（docs/guide/02-state.md の初期値の制約の外は約束がない）。行は 3 つまで。",
+    },
+    histories: identityHistories,
+    resolve,
+    model,
+    driver,
+    reached: reachedStates,
+    check: checkDeterminism,
+    owns: ["src/core/renderer.ts#createRenderer"],
+    calibrations: [
+      {
+        name: "描画し直すと custom_id が変わる",
+        law: "描画は決定的",
+        history: { constructed: "state を変えた後に何も変えないボタンを押す" },
+        corrupt: (trace) =>
+          trace.map((o) => {
+            const value = o.value as { step: number; message: unknown };
+            return o.checkpoint === "message" && value.step === 5
+              ? { ...o, value: { ...value, message: { changed: true } } }
+              : o;
+          }),
+      },
+    ],
+  });
+
   oracleProperty({
     id: "render-identity-state",
     law: {
