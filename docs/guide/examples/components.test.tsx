@@ -56,7 +56,7 @@ describe("ReleaseNote", () => {
   test("OverflowMenu の項目を押すと onClick が呼ばれる", async () => {
     const { screen, user } = await renderView(ReleaseNote, {});
 
-    await user.click("アーカイブ");
+    await user.click(screen.getMenuItem("アーカイブ"));
 
     expect({
       texts: screen.texts(),

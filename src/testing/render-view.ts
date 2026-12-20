@@ -30,15 +30,17 @@ import { resolveMessageFiles } from "./attachments.ts";
 import { createMockRest } from "./mock-rest.ts";
 import {
   type ButtonInfo,
-  type MenuItemInfo,
   collectContents,
+  type MenuItemInfo,
   formatFiles,
   formatMessage,
   formatModal,
-  matchesText,
   type SelectInfo,
   type TextMatcher,
 } from "./queries.ts";
+import { createQueries, type FindOptions, type Queries } from "./screen-queries.ts";
+
+export type { FindOptions, Queries } from "./screen-queries.ts";
 
 const FLAG_EPHEMERAL = 1 << 6;
 const DEFAULT_FIND_TIMEOUT_MS = 1000;
@@ -75,13 +77,8 @@ export interface RenderCommandResult extends RenderViewResult {
   readonly response: InteractionResponse;
 }
 
-export interface FindOptions {
-  /** 待つ最長の時間（ミリ秒）。省略時は 1000 */
-  readonly timeout?: number;
-}
-
-/** 表示中のメッセージを調べる */
-export interface Screen {
+/** 表示中のメッセージを調べる。部品を探すクエリは Queries を参照 */
+export interface Screen extends Queries {
   /** 表示中のメッセージ */
   readonly message: SerializedMessage;
   /** 開いている modal。開いていなければ undefined */
@@ -92,28 +89,16 @@ export interface Screen {
   readonly texts: () => string[];
   /** メッセージに添付されているファイルを返す */
   readonly files: () => MessageFile[];
-  /** 照合に一致する TextDisplay の本文を返す。無ければ例外 */
-  readonly getByText: (matcher: TextMatcher) => string;
-  readonly queryByText: (matcher: TextMatcher) => string | undefined;
-  /** 照合に一致する TextDisplay が表示されるまで待つ（Suspense の差し替えなど） */
-  readonly findByText: (matcher: TextMatcher, options?: FindOptions) => Promise<string>;
-  /** ラベルが照合に一致するボタンを返す。無ければ例外 */
-  readonly getButton: (label: TextMatcher) => ButtonInfo;
-  readonly queryButton: (label: TextMatcher) => ButtonInfo | undefined;
-  readonly findButton: (label: TextMatcher, options?: FindOptions) => Promise<ButtonInfo>;
-  /** ラベルが照合に一致する OverflowMenu の項目を返す。無ければ例外 */
-  readonly getMenuItem: (label: TextMatcher) => MenuItemInfo;
-  readonly queryMenuItem: (label: TextMatcher) => MenuItemInfo | undefined;
-  /** placeholder が照合に一致する（省略時は最初の）セレクトメニューを返す。無ければ例外 */
-  readonly getSelect: (placeholder?: TextMatcher) => SelectInfo;
-  readonly querySelect: (placeholder?: TextMatcher) => SelectInfo | undefined;
   /** メッセージ（と開いている modal）の構造をテキストで返す */
   readonly debug: () => string;
 }
 
 /** ユーザーの操作をシミュレートする。応答が返った時点で戻り、その後の更新は findBy... で待つ */
 export interface UserEvents {
-  /** ボタンか OverflowMenu の項目を押す。ラベルで探すときはボタンを先に探す */
+  /**
+   * ボタンか OverflowMenu の項目を押す。ラベルを渡したときはボタンだけを探す。
+   * メニューの項目は screen.getMenuItem などで取り出して渡す
+   */
   readonly click: (
     target: TextMatcher | ButtonInfo | MenuItemInfo,
     options?: { as?: APIUser },
@@ -270,7 +255,6 @@ const createSession = (
     applyResponse(await route(interaction, tasks));
   };
 
-  const contents = () => collectContents(message.components);
   const debug = (): string =>
     [
       formatMessage(message.components),
@@ -300,17 +284,6 @@ const createSession = (
     }
   };
 
-  const queryByText = (matcher: TextMatcher) =>
-    contents().texts.find((text) => matchesText(text, matcher));
-  const queryButton = (label: TextMatcher) =>
-    contents().buttons.find((button) => matchesText(button.label ?? "", label));
-  const queryMenuItem = (label: TextMatcher) =>
-    contents().menuItems.find((item) => matchesText(item.label, label));
-  const querySelect = (placeholder?: TextMatcher) =>
-    contents().selects.find(
-      (select) => placeholder === undefined || matchesText(select.placeholder ?? "", placeholder),
-    );
-
   const screen: Screen = {
     get message() {
       return message;
@@ -319,35 +292,16 @@ const createSession = (
       return modal;
     },
     ephemerals: () => [...ephemerals],
-    texts: () => [...contents().texts],
+    texts: () => [...collectContents(message.components).texts],
     files: () => [...(message.files ?? [])],
-    getByText: (matcher) =>
-      queryByText(matcher) ?? throwError(notFound(`テキスト ${String(matcher)} `)),
-    queryByText,
-    findByText: (matcher, findOptions) =>
-      waitFor(() => queryByText(matcher), `テキスト ${String(matcher)} `, findOptions),
-    getButton: (label) => queryButton(label) ?? throwError(notFound(`ボタン ${String(label)} `)),
-    queryButton,
-    findButton: (label, findOptions) =>
-      waitFor(() => queryButton(label), `ボタン ${String(label)} `, findOptions),
-    getMenuItem: (label) =>
-      queryMenuItem(label) ?? throwError(notFound(`メニューの項目 ${String(label)} `)),
-    queryMenuItem,
-    getSelect: (placeholder) =>
-      querySelect(placeholder) ??
-      throwError(
-        notFound(`セレクトメニュー ${placeholder === undefined ? "" : String(placeholder)} `),
-      ),
-    querySelect,
+    ...createQueries(() => message.components, { waitFor, notFound }),
     debug,
   };
 
   const user: UserEvents = {
     click: async (target, clickOptions = {}) => {
       const found: ButtonInfo | MenuItemInfo =
-        typeof target === "object" && "style" in target
-          ? target
-          : (queryButton(target) ?? queryMenuItem(target) ?? screen.getButton(target));
+        typeof target === "object" && "style" in target ? target : screen.getButton(target);
       // MenuItemInfo にだけ group がある
       const componentType = "group" in found ? 26 : 2;
       if (found.customId === undefined)
@@ -462,13 +416,6 @@ export const renderView = async <P extends object>(
     }),
   );
   return session.result;
-};
-
-/**
- * 式の中で例外を投げる。
- */
-const throwError = (error: Error): never => {
-  throw error;
 };
 
 /**

@@ -226,6 +226,8 @@ custom_id → instanceId / path / event を取り出す
 ## テスト用ライブラリ（`disact/testing`）
 
 - `renderView(View, props, options)` で view を描画し、react-testing-library のように表示内容で部品を探して操作・検証できる
+  - 探すメソッドは Testing Library と同じく `get` / `query` / `find` と、すべてを返す `getAll` / `queryAll` / `findAll` を揃える。範囲を絞る `within` は入れない（何番目かは `getAll...()[n]` で選ぶ）
+  - `user.click` にラベルを渡したときはボタンだけを探す。OverflowMenu の項目は `getMenuItem` で取り出して渡す。Discord では開いて選ぶ操作で、ボタンからメニューへ移したことにテストで気づけるようにするため。メニューを開く手順は求めない（開閉は interaction を送らず、Bot の状態について確かめられることが増えないため）
   - 最初の描画は、本物の reply と同じくスラッシュコマンドの interaction（実行したのは `invoker`）を渡して行う。`useInteraction()` で実行したユーザーが取れる。`invoker: null` ならコマンドへの応答でないメッセージとして描画する
   - `screen`: `getByText` / `queryByText` / `findByText`、`getButton` / `findButton`、`getSelect`、`texts()`、`ephemerals()`、`modal`、`debug()`
   - `user`: `click` / `select` / `submitModal` / `closeModal`。応答が返った時点で戻り、その後の更新は `findBy...` か `settle()` で待つ

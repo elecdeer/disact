@@ -180,7 +180,7 @@ describe("OverflowMenu", () => {
     });
 
     const { screen, user } = await renderView(View, {});
-    await user.click("BAN");
+    await user.click(screen.getMenuItem("BAN"));
     const afterBan = screen.texts();
     await user.click(screen.getMenuItem("キック"));
 

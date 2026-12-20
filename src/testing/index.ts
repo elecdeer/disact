@@ -315,7 +315,7 @@ export interface TestSessionOptions extends RenderMessageOptions {
 export interface TestSession {
   /** 現在表示されているメッセージ */
   readonly message: SerializedMessage;
-  /** ラベルが一致するボタンか、OverflowMenu の項目を押す */
+  /** ラベルが一致するボタンを押す。OverflowMenu の項目は dispatch で componentType: 26 を指定して送る */
   click(label: string, options?: { user?: APIUser }): Promise<InteractionResult>;
   /** placeholder が一致する（省略時は最初の）StringSelect で値を選ぶ */
   select(
@@ -386,21 +386,15 @@ export const createTestSession = async <P extends object>(
       return message;
     },
     async click(label, clickOptions = {}) {
-      const target = findComponent(message.components, (component) =>
-        (component.type === 2 || component.type === 26) &&
-        "label" in component &&
-        component.label === label
+      const button = findComponent(message.components, (component) =>
+        component.type === 2 && "label" in component && component.label === label
           ? component
           : undefined,
       );
-      if (target === undefined || !("custom_id" in target)) {
+      if (button === undefined || !("custom_id" in button)) {
         throw new Error(`ラベルが「${label}」のボタンが見つかりません`);
       }
-      return dispatch({
-        customId: target.custom_id,
-        componentType: target.type,
-        user: clickOptions.user,
-      });
+      return dispatch({ customId: button.custom_id, componentType: 2, user: clickOptions.user });
     },
     async select(values, selectOptions = {}) {
       const select = findComponent(message.components, (component) =>
@@ -510,6 +504,7 @@ export {
 } from "./queries.ts";
 export {
   type FindOptions,
+  type Queries,
   renderCommand,
   type RenderCommandOptions,
   type RenderCommandResult,
