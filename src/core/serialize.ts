@@ -306,6 +306,26 @@ const countComponents = (components: readonly unknown[]): number => {
     if ("accessory" in component) {
       count += countComponents([component.accessory]);
     }
+    // Collapsible の items と OverflowMenu の groups は数えず、その中の部品だけを数える
+    // （MediaGallery の items は部品を持たないので 0 になる）
+    for (const key of ["items", "groups"]) {
+      const value: unknown = Reflect.get(component, key);
+      if (Array.isArray(value)) count += countNested(value);
+    }
+  }
+  return count;
+};
+
+/**
+ * Collapsible の項目や OverflowMenu のグループが持つ部品の数を数える。
+ */
+const countNested = (containers: readonly unknown[]): number => {
+  let count = 0;
+  for (const container of containers) {
+    if (typeof container !== "object" || container === null) continue;
+    if ("components" in container && Array.isArray(container.components)) {
+      count += countComponents(container.components);
+    }
   }
   return count;
 };

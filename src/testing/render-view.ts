@@ -30,6 +30,7 @@ import { resolveMessageFiles } from "./attachments.ts";
 import { createMockRest } from "./mock-rest.ts";
 import {
   type ButtonInfo,
+  type MenuItemInfo,
   collectContents,
   formatFiles,
   formatMessage,
@@ -100,6 +101,9 @@ export interface Screen {
   readonly getButton: (label: TextMatcher) => ButtonInfo;
   readonly queryButton: (label: TextMatcher) => ButtonInfo | undefined;
   readonly findButton: (label: TextMatcher, options?: FindOptions) => Promise<ButtonInfo>;
+  /** ラベルが照合に一致する OverflowMenu の項目を返す。無ければ例外 */
+  readonly getMenuItem: (label: TextMatcher) => MenuItemInfo;
+  readonly queryMenuItem: (label: TextMatcher) => MenuItemInfo | undefined;
   /** placeholder が照合に一致する（省略時は最初の）セレクトメニューを返す。無ければ例外 */
   readonly getSelect: (placeholder?: TextMatcher) => SelectInfo;
   readonly querySelect: (placeholder?: TextMatcher) => SelectInfo | undefined;
@@ -109,8 +113,11 @@ export interface Screen {
 
 /** ユーザーの操作をシミュレートする。応答が返った時点で戻り、その後の更新は findBy... で待つ */
 export interface UserEvents {
-  /** ボタンを押す */
-  readonly click: (button: TextMatcher | ButtonInfo, options?: { as?: APIUser }) => Promise<void>;
+  /** ボタンか OverflowMenu の項目を押す。ラベルで探すときはボタンを先に探す */
+  readonly click: (
+    target: TextMatcher | ButtonInfo | MenuItemInfo,
+    options?: { as?: APIUser },
+  ) => Promise<void>;
   /** セレクトメニューで値を選ぶ。UserSelect などでは resolved に選んだユーザーなどの情報を渡す */
   readonly select: (
     select: TextMatcher | SelectInfo | undefined,
@@ -297,6 +304,8 @@ const createSession = (
     contents().texts.find((text) => matchesText(text, matcher));
   const queryButton = (label: TextMatcher) =>
     contents().buttons.find((button) => matchesText(button.label ?? "", label));
+  const queryMenuItem = (label: TextMatcher) =>
+    contents().menuItems.find((item) => matchesText(item.label, label));
   const querySelect = (placeholder?: TextMatcher) =>
     contents().selects.find(
       (select) => placeholder === undefined || matchesText(select.placeholder ?? "", placeholder),
@@ -321,6 +330,9 @@ const createSession = (
     queryButton,
     findButton: (label, findOptions) =>
       waitFor(() => queryButton(label), `ボタン ${String(label)} `, findOptions),
+    getMenuItem: (label) =>
+      queryMenuItem(label) ?? throwError(notFound(`メニューの項目 ${String(label)} `)),
+    queryMenuItem,
     getSelect: (placeholder) =>
       querySelect(placeholder) ??
       throwError(
@@ -332,15 +344,19 @@ const createSession = (
 
   const user: UserEvents = {
     click: async (target, clickOptions = {}) => {
-      const button =
-        typeof target === "object" && "style" in target ? target : screen.getButton(target);
-      if (button.customId === undefined)
+      const found: ButtonInfo | MenuItemInfo =
+        typeof target === "object" && "style" in target
+          ? target
+          : (queryButton(target) ?? queryMenuItem(target) ?? screen.getButton(target));
+      // MenuItemInfo にだけ group がある
+      const componentType = "group" in found ? 26 : 2;
+      if (found.customId === undefined)
         throw new Error("このボタンは interaction を送りません（リンクなど）");
-      if (button.disabled) throw new Error(`ボタン ${button.label ?? ""} は無効になっています`);
+      if (found.disabled) throw new Error(`ボタン ${found.label ?? ""} は無効になっています`);
       await dispatch(
         createComponentInteraction({
-          customId: button.customId,
-          componentType: 2,
+          customId: found.customId,
+          componentType,
           message,
           user: clickOptions.as ?? defaultUser,
           invoker: invokerOf(),

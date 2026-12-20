@@ -15,6 +15,11 @@ const commands = [
     type: 1,
   },
   { name: "dice", description: "サイコロの結果を CSV ファイルで添付します", type: 1 },
+  {
+    name: "release",
+    description: "開閉できる項目・メニュー・色の選択を表示します",
+    type: 1,
+  },
 ];
 
 // シミュレータに登録するときは DISCORD_API_BASE_URL にその URL を設定する

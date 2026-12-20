@@ -23,6 +23,7 @@ const MAX_OPTIONS = 25;
 const MAX_GROUP_OPTIONS = 10;
 const MAX_FILES = 10;
 const MAX_CUSTOM_ID = 100;
+const MAX_COLOR = 0xffffff;
 
 /** modal の中身。custom_id は呼び出し側で付ける */
 export interface SerializedModal {
@@ -120,6 +121,13 @@ export interface CheckboxGroupFieldHostProps extends FieldBaseHostProps {
 
 export interface CheckboxFieldHostProps extends FieldBaseHostProps {
   readonly defaultValue?: boolean;
+}
+
+export interface ColorPickerFieldHostProps extends FieldBaseHostProps {
+  /** 最初に選ばれている色。RGB の整数（0x000000〜0xFFFFFF） */
+  readonly defaultValue?: number;
+  /** 省略時は true */
+  readonly required?: boolean;
 }
 
 /**
@@ -367,6 +375,23 @@ export const CheckboxFieldHost = createHost<CheckboxFieldHostProps, APILabelComp
 });
 
 /**
+ * 色を選ぶ入力欄。
+ */
+export const ColorPickerFieldHost = createHost<ColorPickerFieldHostProps, APILabelComponent>({
+  name: "ColorPickerField",
+  serialize(node, context) {
+    const { props } = node;
+    checkIntegerRange(context, node, "defaultValue", props.defaultValue, 0, MAX_COLOR);
+    return labeled(context, node, {
+      type: 28,
+      custom_id: props.name,
+      required: props.required,
+      default: props.defaultValue,
+    });
+  },
+});
+
+/**
  * modal 全体。defineModal の描画関数のルートに置く。
  */
 export const Modal = createHost<ModalProps, SerializedModal>({
@@ -387,6 +412,7 @@ export const Modal = createHost<ModalProps, SerializedModal>({
         RadioGroupFieldHost,
         CheckboxGroupFieldHost,
         CheckboxFieldHost,
+        ColorPickerFieldHost,
       ],
       { min: 1, max: MAX_MODAL_COMPONENTS },
     );

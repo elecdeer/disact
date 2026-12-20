@@ -46,6 +46,7 @@ const FeedbackModal = defineModal<{ topic: string }, FeedbackValues>(
 | `StringSelectField`                                                                  | `readonly string[]`（`Option` を置く）       |
 | `UserSelectField`・`RoleSelectField`・`MentionableSelectField`・`ChannelSelectField` | 解決済みのユーザー・ロール・チャンネルの配列 |
 | `FileUploadField`                                                                    | `readonly APIAttachment[]`                   |
+| `ColorPickerField`                                                                   | `number`（RGB の整数。`0x5865f2` など）      |
 
 入力欄の custom_id は、参照のキー（`fields.comment` なら `"comment"`）です。メッセージの `StringSelect` などとは別のコンポーネントで、選択中の値は `value` ではなく、開いたときの初期値の `defaultValue` で指定します。`MentionableSelectField` の初期値は `{ id, type: "user" | "role" }` の配列です。
 

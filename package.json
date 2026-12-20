@@ -39,7 +39,7 @@
   },
   "dependencies": {
     "cborg": "^7.0.0",
-    "discord-api-types": "^0.38.62"
+    "discord-api-types": "^0.38.64"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
