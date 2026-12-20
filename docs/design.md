@@ -79,6 +79,8 @@ custom_id → instanceId / path / event を取り出す
 - `allowed_mentions` はデフォルトで何も許可しない
 - メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける
 - リストを描画するときは `key` を必須にする（開発時に警告）。path には index ではなく key を使い、データが変わったときに別の要素の handler を誤って実行しないようにする
+  - key は文字列にして比べる。数の `1` と文字列の `"1"` は同じ key として重複のエラーにする（位置では文字列になり、同じ state と custom_id を共有してしまうため）
+  - 位置は `/` で区切るので、key の `%` と `/` はエスケープして入れる。そのままだと key `"a/k:b"` と、key `"a"` の中の key `"b"` の子が同じ位置になる
 
 ## レンダラーと hooks
 

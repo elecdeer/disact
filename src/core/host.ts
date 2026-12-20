@@ -5,7 +5,7 @@ import type { ComponentEvent } from "./event.ts";
 export interface PathSegment {
   /** エラーメッセージ用の名前（コンポーネント名） */
   readonly name: string;
-  /** 兄弟の中での識別子。key があれば `k:<key>`、無ければ位置 */
+  /** 兄弟の中での識別子。key があれば `k:<key>`（key の `%` と `/` はエスケープする）、無ければ位置 */
   readonly id: string;
 }
 
