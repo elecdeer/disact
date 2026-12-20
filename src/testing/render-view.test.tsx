@@ -59,6 +59,30 @@ describe("renderView", () => {
     }).toStrictEqual({ text: "回数: 2", reset: false });
   });
 
+  test("値が undefined のプロパティを持つ props でも、操作が期限切れにならない", async () => {
+    const Search = defineView("search", (props: { query: string; filter?: string }) => {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <TextDisplay>
+            {props.query} {props.filter ?? "なし"}: {count}
+          </TextDisplay>
+          <ActionRow>
+            <Button onClick={() => setCount((c) => c + 1)}>+1</Button>
+          </ActionRow>
+        </>
+      );
+    });
+    const { screen, user } = await renderView(Search, { query: "a", filter: undefined });
+
+    await user.click("+1");
+
+    expect({ text: screen.getByText(/^a/), ephemerals: screen.ephemerals() }).toStrictEqual({
+      text: "a なし: 1",
+      ephemerals: [],
+    });
+  });
+
   test("見つからなければ、現在の表示を含めた例外にする", async () => {
     const { screen } = await renderView(Counter, { label: "回数" });
 
