@@ -41,6 +41,7 @@ describe("Counter", () => {
 | `texts()`                                  | `TextDisplay` の本文（Markdown）を表示順に返す                   |
 | `getByText` / `queryByText` / `findByText` | 照合（文字列か正規表現）に一致する本文を返す                     |
 | `getButton` / `queryButton` / `findButton` | ラベルが一致するボタン（ラベル・スタイル・無効かなど）を返す     |
+| `getMenuItem` / `queryMenuItem`            | ラベルが一致する OverflowMenu の項目を返す                       |
 | `getSelect` / `querySelect`                | placeholder が一致する（省略時は最初の）セレクトメニューを返す   |
 | `ephemerals()`                             | 本人にだけ見えるメッセージ（エラーなど）の本文を、届いた順に返す |
 | `modal`                                    | 開いている modal                                                 |
@@ -60,12 +61,12 @@ const { screen } = await renderView(SalesReport, { values: [10, 20] }, { dev: tr
 
 `renderView` が返す `user` を使うと、ボタンのクリックやセレクトメニューの選択といった操作を実行できます。
 
-| メソッド                      | 内容                                                      |
-| ----------------------------- | --------------------------------------------------------- |
-| `click(label)`                | ラベルが一致するボタンを押す                              |
-| `select(placeholder, values)` | セレクトメニューで値を選ぶ                                |
-| `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る |
-| `closeModal()`                | modal を閉じる（Discord には何も送られない）              |
+| メソッド                      | 内容                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `click(label)`                | ラベルが一致するボタンを押す。ボタンが無ければ OverflowMenu の項目を押す |
+| `select(placeholder, values)` | セレクトメニューで値を選ぶ                                               |
+| `submitModal(values)`         | 開いている modal に、入力欄の `name` ごとの値を入れて送る                |
+| `closeModal()`                | modal を閉じる（Discord には何も送られない）                             |
 
 どの操作も、第 2 引数（`select` は第 3 引数）の `as` で操作するユーザーを変えられます。この指定は、`access` を確かめるテストで使います。次の例では、コマンドを実行した人以外がボタンを押したときの挙動を確かめています。
 

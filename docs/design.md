@@ -72,6 +72,10 @@ custom_id → instanceId / path / event を取り出す
   - 行単位の書式（見出し・subtext・引用・リスト・コードブロック）は、行の途中に置かれたら改行してから書く。リストの項目が複数行になるときは、2 行目以降を記号の幅だけ字下げする（入れ子のリスト）
   - TextDisplay の子の型は要素を許すので、書式でない要素（Button など）を置いたら描画時にエラーにする
 - ボタンや選択肢のラベルは Markdown として表示されないので、エスケープしない
+- OverflowMenu の項目（`MenuItem`）は Button と同じく `onClick` で受け取り、custom_id の割り当ても Button と同じにする。項目は `MenuGroup` で分けるが、分けないときは `MenuItem` を直接置けるようにし、1 つのグループにまとめて出力する（`MenuGroup` と `MenuItem` を並べたらエラー）
+- Collapsible の開閉はクライアントの中だけで起き、interaction が届かないので state にしない。`expanded` は最初に表示するときの状態だけを決める
+- Thumbnail の `size` は Discord の数値ではなく名前（`"largeResponsive"` / `"large"` / `"mediumResponsive"` / `"medium"` / `"small"`）で指定する。Separator の `spacing` と同じ扱い
+- コンポーネント数の上限（40 個）は、Collapsible の項目と OverflowMenu のグループを数えず、その中の部品を数える（Discord の数え方に合わせる）
 - `allowed_mentions` はデフォルトで何も許可しない
 - メッセージ全体の設定（ephemeral / allowedMentions / files）は、ルートの `<Message>` で指定する。Components V2 のフラグはライブラリが常に付ける
 - リストを描画するときは `key` を必須にする（開発時に警告）。path には index ではなく key を使い、データが変わったときに別の要素の handler を誤って実行しないようにする
@@ -195,7 +199,7 @@ custom_id → instanceId / path / event を取り出す
 
 - Discord の modal は Submit / Cancel をクライアントが自動で付ける。Cancel は Bot に通知されず、modal 内に Button は置けず、submit への応答として modal は開けない
 - `defineModal<Props, Values>(name, (props, fields) => <Modal title>…</Modal>, { schema })` で中身を JSX で書く
-  - 描画関数の第 2 引数は `Values` のキーごとの入力欄の参照（`FieldRefs<Values>`、各キーは `FieldRef<Values[K]>`）。入力欄（`TextInputField` / `StringSelectField` / `UserSelectField` / `RoleSelectField` / `MentionableSelectField` / `ChannelSelectField` / `FileUploadField` / `RadioGroupField` / `CheckboxGroupField` / `CheckboxField`）は普通に import し、`field={fields.comment}` で参照を渡す
+  - 描画関数の第 2 引数は `Values` のキーごとの入力欄の参照（`FieldRefs<Values>`、各キーは `FieldRef<Values[K]>`）。入力欄（`TextInputField` / `StringSelectField` / `UserSelectField` / `RoleSelectField` / `MentionableSelectField` / `ChannelSelectField` / `FileUploadField` / `RadioGroupField` / `CheckboxGroupField` / `CheckboxField` / `ColorPickerField`）は普通に import し、`field={fields.comment}` で参照を渡す
     - 入力欄を部品にするとき、部品は参照の型（`FieldRef<string | undefined>` や `FieldRefs<{ start: string }>`）だけを受け取ればよく、modal の値の型のジェネリクスを持たなくて済む。以前は入力欄のコンポーネント自体を `Values` に結びつけて第 2 引数で渡していたため、部品が `ModalFields<V>` のジェネリクスを持つ必要があった
     - 入力欄は `<T extends 値の型の上限>` のジェネリクスで、参照から T を推論する。値の型に合わない参照は型エラーになり、T が undefined を含むなら `required={false}` を求め、含まないなら `false` を禁じる。参照は実行時に値の型を知らないので、`required` を参照から自動では決められない
     - `FieldRef<T>` は T について反変（`in T`）。T は「この欄に置いた入力欄が返してよい値の型」なので、`FieldRef<string>` を受け取る部品（必須の入力欄）に `string | undefined` の欄を渡しても安全。共変にすると、任意の入力欄を `string` の欄に置けてしまう

@@ -1,10 +1,15 @@
 import {
   ActionRow,
   Button,
+  Collapsible,
+  CollapsibleItem,
   Container,
   defineView,
   Mention,
   mdText,
+  MenuGroup,
+  MenuItem,
+  OverflowMenu,
   rawMarkdown,
   Section,
   Separator,
@@ -13,6 +18,7 @@ import {
   TextDisplay,
   Thumbnail,
   Timestamp,
+  useState,
 } from "disact";
 
 /** 部品を組み合わせたお知らせ */
@@ -78,3 +84,40 @@ export const TodoList = defineView(
     </Container>
   ),
 );
+
+/** 開閉できる項目と、ボタンの横に置く追加の操作のメニュー */
+export const ReleaseNote = defineView("release-note", () => {
+  const [archived, setArchived] = useState(false);
+  return (
+    <Container>
+      <TextDisplay>
+        <h2>v3.5 リリース</h2>
+      </TextDisplay>
+      <Collapsible>
+        <CollapsibleItem label="新機能" description="2 件" expanded>
+          <TextDisplay>新しいステージを追加しました</TextDisplay>
+        </CollapsibleItem>
+        <CollapsibleItem label="修正">
+          <TextDisplay>起動が遅い問題を修正しました</TextDisplay>
+        </CollapsibleItem>
+      </Collapsible>
+      <ActionRow>
+        <Button style="link" url="https://example.com/v3.5">
+          詳しく見る
+        </Button>
+        <OverflowMenu>
+          <MenuGroup label="管理">
+            <MenuItem disabled={archived} onClick={() => setArchived(true)}>
+              アーカイブ
+            </MenuItem>
+          </MenuGroup>
+          <MenuGroup>
+            <MenuItem style="link" url="https://example.com/releases">
+              過去のリリース
+            </MenuItem>
+          </MenuGroup>
+        </OverflowMenu>
+      </ActionRow>
+    </Container>
+  );
+});
