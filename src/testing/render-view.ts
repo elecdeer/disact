@@ -268,6 +268,14 @@ const createSession = (
   const notFound = (what: string): Error => new Error(`${what}が見つかりません。\n\n${debug()}`);
 
   /**
+   * 1 つを探すクエリが複数に一致したときの例外を作る。現在の表示を含める。
+   */
+  const ambiguous = (what: string, count: number): Error =>
+    new Error(
+      `${what}が ${count} 個あります。getAll... で取り出して選ぶか、照合を絞ってください。\n\n${debug()}`,
+    );
+
+  /**
    * 見つかるまで待つ。応答の後の処理を進めながら、少しずつ待って探し直す。
    */
   const waitFor = async <T>(
@@ -294,7 +302,7 @@ const createSession = (
     ephemerals: () => [...ephemerals],
     texts: () => [...collectContents(message.components).texts],
     files: () => [...(message.files ?? [])],
-    ...createQueries(() => message.components, { waitFor, notFound }),
+    ...createQueries(() => message.components, { waitFor, notFound, ambiguous }),
     debug,
   };
 

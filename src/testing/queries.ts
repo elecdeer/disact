@@ -4,8 +4,17 @@ import type {
 } from "discord-api-types/v10";
 import type { MessageFile } from "../core/components/message.ts";
 
-/** 表示内容との照合。文字列なら部分一致、正規表現なら test する */
+/**
+ * 表示内容との照合。文字列なら全体が一致するか（前後の空白を除き、連続する空白を 1 つにして比べる）、
+ * 正規表現なら test する
+ */
 export type TextMatcher = string | RegExp;
+
+/** 文字列の照合の方法 */
+export interface MatchOptions {
+  /** false にすると、文字列の照合を部分一致にし、大文字と小文字を区別しない。省略時は true */
+  readonly exact?: boolean;
+}
 
 /** メッセージ内のボタン */
 export interface ButtonInfo {
@@ -58,10 +67,24 @@ export interface MessageContents {
 }
 
 /**
+ * 比べるために、前後の空白を除き、連続する空白を 1 つにする。
+ */
+const normalize = (text: string): string => text.trim().replace(/\s+/g, " ");
+
+/**
  * 文字列が照合に一致するか判定する。
  */
-export const matchesText = (text: string, matcher: TextMatcher): boolean =>
-  typeof matcher === "string" ? text.includes(matcher) : matcher.test(text);
+export const matchesText = (
+  text: string,
+  matcher: TextMatcher,
+  options: MatchOptions = {},
+): boolean => {
+  if (typeof matcher !== "string") return matcher.test(text);
+  if (options.exact === false) {
+    return normalize(text).toLowerCase().includes(normalize(matcher).toLowerCase());
+  }
+  return normalize(text) === normalize(matcher);
+};
 
 /**
  * 値がコンポーネントの JSON か判定する。
